@@ -103,3 +103,10 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Jarful: catalog.js with 11 item types x 7 containers; plane walls stop items escaping (was ~1 in 96 big pours).
 - Odd Hue: Shades mode (drag tiles into a smooth fade, timer, best score saved as best.shades).
 - Verified: hub + 6 games at 1280 and 375 wide: 0 errors, no horizontal scroll.
+
+## 2026-11-29 (Sat) — VERIFICATION: SANDLOT + NAPKIN (Marc's top games)
+- Comprehensive puppeteer test of two top-favourite games (Marc rates SANDLOT #6, NAPKIN #4 of 17 games).
+- **SANDLOT** (93 tools + 119 weapons, falling-sand engine): tested desktop (1280×860) + mobile (375×812), 0 console errors, no horizontal scroll, game loads and tools/weapons respond, physics stable.
+- **NAPKIN** (90 original Fermi estimation questions, daily + archive + calculator): tested desktop + mobile, 0 console errors, no horizontal scroll, questions load correctly, answer input works, results display.
+- Both games render correctly on all tested viewports, no layout issues, full offline functionality verified.
+- Version: (re-run, no code changes).
