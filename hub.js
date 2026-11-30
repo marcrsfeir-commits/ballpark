@@ -129,6 +129,12 @@ const GAMES = [
       <rect x="20" y="20" width="4" height="4" fill="#ff7a1a"/><rect x="24" y="16" width="4" height="4" fill="#ffb347"/><rect x="16" y="16" width="4" height="4" fill="#ffd27a"/><rect x="20" y="12" width="4" height="4" fill="#fff1c2"/><rect x="28" y="22" width="3" height="3" fill="#ff7a1a"/><rect x="13" y="24" width="3" height="3" fill="#ff9a3a"/>
       <rect x="86" y="26" width="3" height="3" fill="#b434e2"/><rect x="90" y="30" width="3" height="3" fill="#d070ff"/><rect x="83" y="31" width="3" height="3" fill="#8a2ab0"/><rect x="88" y="35" width="3" height="3" fill="#b434e2"/></svg>`,
   },
+  {
+    id: 'scratch', name: 'SCRATCH', path: 'games/scratch/', insp: 'original memory game',
+    blurb: 'Find matching number pairs. Each tile hides a number — reveal them all.',
+    bg: 'linear-gradient(160deg,#667eea 0%,#764ba2 100%)', accent: '#fff', onAccent: '#667eea', glow: 'rgba(102,126,234,.3)',
+    art: `<svg viewBox="0 0 96 96" aria-hidden="true">${[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].map(i=>`<rect x="${4+(i%4)*21}" y="${4+Math.floor(i/4)*21}" width="19" height="19" rx="3" fill="${i===0?'#667eea':'#764ba2'}"/><text x="${13.5+(i%4)*21}" y="${20+Math.floor(i/4)*21}" text-anchor="middle" font-size="10" font-weight="bold" fill="#fff">${i%4+1}</text>`).join('')}</svg>`,
+  },
 ];
 
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

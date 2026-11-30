@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>SCRATCH</title>
+	<link rel="stylesheet" href="style.css">
+</head>
+<body data-bp-pos="tl">
+	<div class="container">
+		<h1>SCRATCH</h1>
+		<p class="instructions">Find matching number pairs. Scratch to reveal.</p>
+
+		<div class="mode-select">
+			<button class="mode-btn active" data-mode="daily">Daily</button>
+			<button class="mode-btn" data-mode="practice">Practice</button>
+		</div>
+
+		<div class="game-info">
+			<div class="timer">
+				<span class="label">Time</span>
+				<span class="value" id="timer">0:00</span>
+			</div>
+			<div class="moves">
+				<span class="label">Pairs</span>
+				<span class="value" id="moves">0/9</span>
+			</div>
+		</div>
+
+		<canvas id="gameCanvas"></canvas>
+
+		<div id="results" class="results hidden">
+			<div class="results-card">
+				<h2>Scratched!</h2>
+				<div class="result-stat">
+					<span class="stat-label">Time</span>
+					<span class="stat-value" id="resultTime">0:00</span>
+				</div>
+				<div class="result-stat">
+					<span class="stat-label">Pairs</span>
+					<span class="stat-value" id="resultPairs">9/9</span>
+				</div>
+				<div class="result-stat">
+					<span class="stat-label">Moves</span>
+					<span class="stat-value" id="resultMoves">0</span>
+				</div>
+				<textarea id="shareText" readonly></textarea>
+				<button id="copyBtn" class="copy-btn">Copy</button>
+				<button id="newBtn" class="new-btn">New</button>
+			</div>
+		</div>
+	</div>
+
+	<script src="../../shared/bp.js"></script>
+	<script src="game.js"></script>
+</body>
+</html>
