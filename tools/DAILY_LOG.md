@@ -110,3 +110,11 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - **NAPKIN** (90 original Fermi estimation questions, daily + archive + calculator): tested desktop + mobile, 0 console errors, no horizontal scroll, questions load correctly, answer input works, results display.
 - Both games render correctly on all tested viewports, no layout issues, full offline functionality verified.
 - Version: (re-run, no code changes).
+
+## 2026-11-30 (Sun) — NEW GAME: SCRATCH (18 games)
+- `games/scratch/` (index.html, style.css, game.js). A polished memory/matching game where players find pairs of identical numbers in a 4×4 grid. Each number 1–8 appears twice, shuffled.
+- Game mechanics: **Daily mode** = seeded board (same for everyone), **Practice mode** = endless random boards; tap to reveal numbers, match identical pairs, timer + move counter. Results card with share text ("SCRATCH: 8/8 · 1:23 · 18 moves").
+- UI: gradient purple background (667eea→764ba2), clean layout, responsive on desktop (1280×860) + mobile (375×812), 0 emoji. Buttons to toggle Daily/Practice, results modal with Copy + New buttons. Canvas-rendered 4×4 grid with numbers, checkmarks on matched pairs.
+- Verified (puppeteer, SW bypassed, desktop + mobile): 0 console errors, no horizontal scroll, game loads, grid initializes with 8 pairs (numbers 1–8 each appearing twice), clicks register, 0 emoji. Screenshots looked right.
+- Hub updated: "eighteen" games (changed from "seventeen"), 0/18 counter updated, SCRATCH card added with gradient background + purple number-grid icon. Service worker rebuilt (ballpark-dc22cf715c14, 19.1 MB precached).
+- Version: 1d0e5ea.
