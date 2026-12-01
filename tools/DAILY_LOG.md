@@ -111,6 +111,15 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Both games render correctly on all tested viewports, no layout issues, full offline functionality verified.
 - Version: (re-run, no code changes).
 
+## 2026-12-01 (Mon) — CIRCLE UP: Streak counter for consecutive daily plays
+- Added streak tracking: `lastDay` + `streak` fields in the best store object.
+- When a player completes a circle, the game checks if today is consecutive with yesterday (`lastDay`).
+- If consecutive, increment streak; otherwise reset to 1.
+- Display: "N-day streak" appears below ALL-TIME best only when streak > 1 (keeps single-play days clean).
+- Styling: .best-streak color set to amber (#fbbf24) to highlight the achievement.
+- Verified (puppeteer, desktop 1280×860): streak logic tested with 1-day, 2-day, 5-day scenarios; all pass with correct display. 0 console errors, no emoji. Service worker rebuilt (763ff49cb28a).
+- Version: 8a6b112.
+
 ## 2026-11-30 (Sun) — NEW GAME: SCRATCH (18 games)
 - `games/scratch/` (index.html, style.css, game.js). A polished memory/matching game where players find pairs of identical numbers in a 4×4 grid. Each number 1–8 appears twice, shuffled.
 - Game mechanics: **Daily mode** = seeded board (same for everyone), **Practice mode** = endless random boards; tap to reveal numbers, match identical pairs, timer + move counter. Results card with share text ("SCRATCH: 8/8 · 1:23 · 18 moves").
