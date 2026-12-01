@@ -12,7 +12,8 @@
   .top { position: fixed; top: 18px; left: 0; right: 0; text-align: center; pointer-events: none; }
   .top h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: .02em; }
   .top p { margin: 4px 0 0; font-size: 13px; color: #8b93a7; }
-  .best { position: fixed; top: 18px; right: 18px; font: 600 12px Consolas, monospace; color: #8b93a7; text-align: right; }
+  .best { position: fixed; top: 18px; right: 18px; font: 600 12px Consolas, monospace; color: #8b93a7; text-align: right; line-height: 1.4; }
+  .best-streak { font-size: 10px; margin-top: 2px; color: #fbbf24; }
   .best b { color: #fff; font-size: 16px; }
   .score { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
   .score .pct { font: 800 clamp(44px, 9vw, 76px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: -.02em; }
@@ -24,7 +25,7 @@
 <body data-bp-pos="bl">
 <canvas id="c"></canvas>
 <div class="top"><h1>Circle Up</h1><p>Draw a perfect circle around the dot.</p></div>
-<div class="best">BEST TODAY<br><b id="bestToday">—</b><br>ALL-TIME <b id="bestAll">—</b></div>
+<div class="best">BEST TODAY<br><b id="bestToday">—</b><br>ALL-TIME <b id="bestAll">—</b><div class="best-streak" id="streak"></div></div>
 <div class="score"><div id="pct" class="pct"></div><div id="msg" class="msg"></div></div>
 <div class="actions" id="actions" hidden><button id="share">Copy score</button></div>
 <script src="../../shared/bp.js"></script>
@@ -96,17 +97,33 @@ function finish() {
   pctEl.style.color = colorFor(s.mean * (1 + Math.min(0.12, s.err)), s.mean);
   msgEl.textContent = final >= 98 ? 'Are you a compass?' : final >= 95 ? 'Wow, that is round.' : final >= 90 ? 'Very nice circle.' : final >= 80 ? 'Not bad at all.' : final >= 60 ? 'A respectable egg.' : 'That is… a shape.';
   redraw();
-  const day = Ballpark.today(), b = store.get('best', { day: null, today: 0, all: 0 });
-  if (b.day !== day) { b.day = day; b.today = 0; }
+  const day = Ballpark.today(), b = store.get('best', { day: null, today: 0, all: 0, lastDay: null, streak: 0 });
+  if (b.day !== day) {
+    // Check if today is consecutive with last day (yesterday)
+    if (b.lastDay === day - 1) {
+      b.streak = (b.streak || 0) + 1;
+    } else {
+      b.streak = 1;
+    }
+    b.lastDay = day;
+    b.day = day;
+    b.today = 0;
+  }
   if (final > b.today) { b.today = final; Ballpark.report('circle', { score: Math.round(final * 10) / 10, max: 100, label: `best ${final.toFixed(1)}%` }); }
   if (final > b.all) b.all = final;
   store.set('best', b); showBest();
   document.getElementById('actions').hidden = false;
 }
 function showBest() {
-  const b = store.get('best', { day: null, today: 0, all: 0 });
+  const b = store.get('best', { day: null, today: 0, all: 0, streak: 0 });
   document.getElementById('bestToday').textContent = b.day === Ballpark.today() && b.today ? b.today.toFixed(1) + '%' : '—';
   document.getElementById('bestAll').textContent = b.all ? b.all.toFixed(1) + '%' : '—';
+  const streakEl = document.getElementById('streak');
+  if (b.streak > 1) {
+    streakEl.textContent = `${b.streak}-day streak`;
+  } else {
+    streakEl.textContent = '';
+  }
 }
 cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); start(e); });
 cv.addEventListener('pointermove', move);
