@@ -127,3 +127,11 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Verified (puppeteer, SW bypassed, desktop + mobile): 0 console errors, no horizontal scroll, game loads, grid initializes with 8 pairs (numbers 1–8 each appearing twice), clicks register, 0 emoji. Screenshots looked right.
 - Hub updated: "eighteen" games (changed from "seventeen"), 0/18 counter updated, SCRATCH card added with gradient background + purple number-grid icon. Service worker rebuilt (ballpark-dc22cf715c14, 19.1 MB precached).
 - Version: 1d0e5ea.
+
+## 2026-12-02 (Mon) — NAPKIN: 16 new Fermi questions (196 → 212 total)
+- Added 16 original questions to expand Napkin's question bank: grass blades per m², blood vessel kilometers, daily swallows, 4K video storage time, sleep recovery hours, King James Bible word count, piano keys ×5, smartphone screen refreshes/hour, 24-hour highway distance, rice grains per teaspoon, solar volume ratio, skydiving terminal velocity time, smartphone photo storage, star-to-sand universe comparison, oak tree leaves, cigar tar equivalency.
+- All questions follow the standard Fermi format: q (question), unit, a (reference answer), e (photo key from shared/photos), n (napkin math). Questions cover diverse topics (biology, astronomy, history, tech, nature, physics) to maintain variety in the daily/archive mix.
+- Game logic picks 3 questions per day, favoring ones seen least; newest additions are picked first, so new questions will appear in rotations starting tomorrow.
+- Verified (puppeteer, SW bypassed, desktop 1280×860 + mobile 375×812): page loads cleanly, questions display correctly, 0 console errors, no horizontal scroll on either viewport. All new questions render with their photo badges.
+- Service worker rebuilt (ballpark-2f3a24bfe7ac, 19.1 MB precached). No emoji regression detected.
+- Version: 4f93f8b.
