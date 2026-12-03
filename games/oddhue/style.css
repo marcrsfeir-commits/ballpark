@@ -18,8 +18,10 @@ h1 { margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.02em; }
 .modes button { border: 0; background: none; padding: 8px 14px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .modes button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .board-card { position: relative; margin-top: 22px; padding: 22px 22px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 30px rgba(20,20,40,.06); }
-.hud { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); margin-bottom: 16px; min-height: 22px; }
+.hud { display: flex; justify-content: space-between; align-items: flex-start; font-size: 14px; color: var(--muted); margin-bottom: 16px; min-height: 22px; }
 .hud b { color: var(--ink); font-size: 16px; }
+.hud-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.best-streak { font-size: 13px; font-weight: 600; color: #f59e0b; }
 .timer { font: 700 18px/1 Consolas, "Cascadia Mono", monospace; color: var(--ink); }
 .timer.low { color: #e5484d; }
 .grid { display: grid; gap: 10px; margin: 0 auto; width: min(100%, 420px); aspect-ratio: 3 / 2; }

@@ -8,7 +8,17 @@ const grid = $('#grid');
 const strip = $('#strip');
 let mode = 'classic', score = 0, running = false, rand = Math.random, oddIndex = 0;
 let clockLeft = 60, clockTimer = null, lastT = 0;
-const best = store.get('best', { classic: 0, rush: 0, daily: 0 });
+const best = store.get('best', { classic: 0, rush: 0, daily: 0, shades: 0 });
+const dailyStreak = store.get('dailyStreak', { lastDay: null, streak: 0 });
+
+const today = () => (BP ? BP.today() : new Date().toISOString().slice(0, 10));
+function isConsecutive(lastDay, currentDay) {
+  if (!lastDay) return false;
+  const last = new Date(lastDay + 'T00:00:00Z');
+  const current = new Date(currentDay + 'T00:00:00Z');
+  const diffMs = current.getTime() - last.getTime();
+  return diffMs === 24 * 60 * 60 * 1000; // exactly 1 day before
+}
 
 // ---------- sound ----------
 let ac = null, muted = store.get('muted', false);
@@ -217,6 +227,13 @@ function start(m) {
   clearTimeout(solveTimer);
   $('#score').textContent = '0';
   $('#best').textContent = best[m] || 0;
+  const streakEl = $('#bestStreak');
+  if (m === 'daily' && dailyStreak.streak > 1) {
+    streakEl.textContent = `${dailyStreak.streak}-day streak`;
+    streakEl.hidden = false;
+  } else {
+    streakEl.hidden = true;
+  }
   $('#over').hidden = true;
   $('.sub').textContent = m === 'shades' ? 'Sort the shades into a smooth fade.' : 'Find the block with a different shade or brightness.';
   grid.hidden = m === 'shades';
@@ -267,8 +284,6 @@ grid.addEventListener('click', e => {
   }
 });
 
-const today = () => (BP ? BP.today() : new Date().toISOString().slice(0, 10));
-
 function end(wrongIndex) {
   running = false;
   clearInterval(clockTimer);
@@ -292,8 +307,19 @@ function end(wrongIndex) {
     const daily = store.get('daily', null);
     if (!daily || daily.date !== today()) {
       store.set('daily', { date: today(), score });
+      if (isConsecutive(dailyStreak.lastDay, today())) {
+        dailyStreak.streak++;
+      } else {
+        dailyStreak.streak = 1;
+      }
+      dailyStreak.lastDay = today();
+      store.set('dailyStreak', dailyStreak);
       BP?.report('oddhue', { score, label: `${score} in a row` });
-      note = `Daily score locked in: ${score}. Come back tomorrow for new colours.`;
+      let streakText = '';
+      if (dailyStreak.streak > 1) {
+        streakText = ` · ${dailyStreak.streak}-day streak!`;
+      }
+      note = `Daily score locked in: ${score}${streakText} Come back tomorrow for new colours.`;
     } else note = `Practice run. Today's official score: ${daily.score}.`;
   }
   $('#overTitle').textContent =

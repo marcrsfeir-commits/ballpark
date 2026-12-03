@@ -24,7 +24,10 @@
     <div class="hud">
       <span id="hudLeft">Score <b id="score">0</b></span>
       <span id="hudMid" class="timer" hidden>60.0</span>
-      <span id="hudRight">Best <b id="best">0</b></span>
+      <div id="hudRight" class="hud-right">
+        <div>Best <b id="best">0</b></div>
+        <div id="bestStreak" class="best-streak" hidden></div>
+      </div>
     </div>
     <div id="grid" class="grid" aria-label="Color blocks"></div>
     <div id="strip" class="strip" aria-label="Shade strip" hidden></div>
