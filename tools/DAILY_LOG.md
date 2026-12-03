@@ -135,3 +135,11 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Verified (puppeteer, SW bypassed, desktop 1280×860 + mobile 375×812): page loads cleanly, questions display correctly, 0 console errors, no horizontal scroll on either viewport. All new questions render with their photo badges.
 - Service worker rebuilt (ballpark-2f3a24bfe7ac, 19.1 MB precached). No emoji regression detected.
 - Version: 4f93f8b.
+
+## 2026-12-03 (Tue) — ODD HUE: Streak counter for daily plays
+- Added consecutive-day streak tracking to daily mode: `lastDay` + `streak` fields in dailyStreak store (separate from game scores). After a daily run is locked in, checks if today is consecutive with yesterday; if yes, increment; else reset to 1.
+- Display: "N-day streak" in amber (#f59e0b) below the Best score (via `.best-streak` element hidden when streak ≤ 1; only shown in daily mode when streak > 1). Results modal also shows "·N-day streak!" in the note when streak > 1.
+- Updated HTML structure: wrapped Best display in `.hud-right` div to stack score + streak vertically; CSS: `.hud-right` flex-column, `.best-streak` amber color.
+- Verified (puppeteer, SW bypassed, desktop 1280×860 + mobile 375×812): 0 console errors, no horizontal scroll, hud-right and bestStreak elements initialized correctly, streak hidden when empty.
+- Service worker rebuilt (ballpark-9e1d697be268, 19.1 MB precached). No emoji regression detected.
+- Version: f7df80c.
