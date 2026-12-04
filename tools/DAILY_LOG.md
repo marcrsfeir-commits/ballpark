@@ -143,3 +143,11 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Verified (puppeteer, SW bypassed, desktop 1280×860 + mobile 375×812): 0 console errors, no horizontal scroll, hud-right and bestStreak elements initialized correctly, streak hidden when empty.
 - Service worker rebuilt (ballpark-9e1d697be268, 19.1 MB precached). No emoji regression detected.
 - Version: f7df80c.
+
+## 2026-12-04 (Wed) — FAIR SHARE: Add pretzel and waffle shapes (13 → 15)
+- Added two new treat shapes to expand daily variety: **pretzel** (twisted knot geometry via interlocking loops + chaikin smoothing) and **waffle** (grid-pattern dots with procedural wobble).
+- Added flavor palettes: pretzel (brown, two flavor combos: soft pretzel, cheese pretzel), waffle (tan, three combos: waffle, pistachio waffle, strawberry waffle). Both use dust toppings (70 per treat).
+- Updated DAILY array to seed new shapes across all 5 daily rounds (halves, thirds, quarters) for consistent playability.
+- Verified (puppeteer, desktop 1280×860 + mobile 375×812): canvas renders cleanly, 0 console errors, no horizontal scroll, game loads and new shapes appear in daily.
+- Service worker rebuilt (ballpark-123bc5bc1a82, 19.1 MB precached). Emoji check passed.
+- Version: 2abb116.
