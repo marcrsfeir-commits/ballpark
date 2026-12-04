@@ -128,6 +128,26 @@
       for (let i = 0; i < nPts; i++) { const a = i / nPts * TAU, wobble = 1 + wobbleMax * (r() - 0.5) * 2; P.push({ x: Math.cos(a) * wobble, y: Math.sin(a) * wobble }); }
       return P;
     },
+    pretzel(r) { // twisted knot: two interlocking loops
+      const P = [];
+      const off = 0.4 + r() * 0.1, loop1 = [], loop2 = [];
+      for (let i = 0; i < 100; i++) { const a = i / 100 * TAU; loop1.push({ x: 0.5 * Math.cos(a) - off, y: 0.5 * Math.sin(a) }); }
+      for (let i = 0; i < 100; i++) { const a = i / 100 * TAU; loop2.push({ x: 0.5 * Math.cos(a) + off, y: 0.5 * Math.sin(a) }); }
+      return chaikin([...loop1, ...loop2], 2, 0.15);
+    },
+    waffle(r) { // grid pattern
+      const size = 0.8, gridCt = 3 + Math.floor(r() * 2), gap = size / gridCt;
+      const P = [];
+      for (let x = -size / 2; x <= size / 2; x += gap) { P.push({ x, y: -size / 2 }); P.push({ x, y: size / 2 }); }
+      for (let y = -size / 2; y <= size / 2; y += gap) { P.push({ x: -size / 2, y }); P.push({ x: size / 2, y }); }
+      const pts = [];
+      for (let x = -size / 2 + gap / 2; x < size / 2; x += gap) {
+        for (let y = -size / 2 + gap / 2; y < size / 2; y += gap) {
+          pts.push({ x: x + (r() - 0.5) * gap * 0.2, y: y + (r() - 0.5) * gap * 0.2 });
+        }
+      }
+      return chaikin(pts.slice(0, 40), 1, 0.1);
+    },
   };
 
   const FL = {
@@ -143,6 +163,8 @@
     donut: { base: '#d4825f', hi: '#e8a98c', edge: '#9d5940', rim: 'rgba(120,60,30,.4)', top: 'chips' },
     glazed: { base: '#f5d9a1', hi: '#fff4d6', edge: '#d9a856', rim: 'rgba(180,100,20,.5)', top: 'dust' },
     pizza: { base: '#d2691e', hi: '#ff8c00', edge: '#8b4513', rim: 'rgba(100,50,20,.5)', top: 'berries' },
+    pretzel: { base: '#c97c3c', hi: '#d99c5c', edge: '#8b4513', rim: 'rgba(100,50,10,.5)', top: 'dust' },
+    waffle: { base: '#d4a574', hi: '#e8c8a0', edge: '#8b6f47', rim: 'rgba(80,50,20,.4)', top: 'dust' },
   };
   const KINDS = {
     blob: [['cookie', 'Choc-chip cookie'], ['lime', 'Lime tart'], ['berry', 'Blueberry pancake'], ['choc', 'Double chocolate cookie']],
@@ -156,6 +178,8 @@
     cloud: [['puff', 'Cream puff'], ['straw', 'Strawberry cloud cake'], ['berry', 'Blueberry cloud']],
     donut: [['donut', 'Chocolate donut'], ['glazed', 'Glazed donut'], ['straw', 'Strawberry donut']],
     pizza: [['pizza', 'Pepperoni pizza'], ['cheese', 'Cheese pizza'], ['lime', 'Spinach & feta pizza']],
+    pretzel: [['pretzel', 'Soft pretzel'], ['cheese', 'Cheese pretzel']],
+    waffle: [['waffle', 'Waffle'], ['lime', 'Pistachio waffle'], ['straw', 'Strawberry waffle']],
   };
 
   function makeTreat(kind, seed) {
@@ -180,11 +204,11 @@
   // ---------- rounds ----------
   const TARGETS = { 0.5: ['HALF', 'Half', 'Cut it in <em>HALF</em>'], [1 / 3]: ['ONE THIRD', 'Third', 'Cut off exactly <em>ONE THIRD</em>'], 0.25: ['ONE QUARTER', 'Quarter', 'Cut off exactly <em>ONE QUARTER</em>'] };
   const DAILY = [
-    { t: 0.5, kinds: ['blob', 'toast', 'heart', 'donut'] },
-    { t: 0.5, kinds: ['star', 'cloud', 'wedge', 'pizza'] },
-    { t: 0.5, kinds: ['tetro', 'bitten', 'crescent', 'pizza'] },
-    { t: 1 / 3, kinds: ['blob', 'heart', 'toast', 'wedge', 'cloud', 'donut'] },
-    { t: 0.25, kinds: ['star', 'tetro', 'crescent', 'bitten', 'cloud', 'pizza'] },
+    { t: 0.5, kinds: ['blob', 'toast', 'heart', 'donut', 'pretzel'] },
+    { t: 0.5, kinds: ['star', 'cloud', 'wedge', 'pizza', 'waffle'] },
+    { t: 0.5, kinds: ['tetro', 'bitten', 'crescent', 'pizza', 'pretzel'] },
+    { t: 1 / 3, kinds: ['blob', 'heart', 'toast', 'wedge', 'cloud', 'donut', 'waffle'] },
+    { t: 0.25, kinds: ['star', 'tetro', 'crescent', 'bitten', 'cloud', 'pizza', 'pretzel'] },
   ];
   const ALL_KINDS = Object.keys(SHAPES);
   function dailyRound(day, i) {
