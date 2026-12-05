@@ -136,8 +136,47 @@ const tokenTex = () => canvasTex('token', 128, 128, (x) => {
   for (let i = 0; i < 10; i++) { const r = i % 2 ? 13 : 30, a = -Math.PI / 2 + i * Math.PI / 5; x.lineTo(64 + Math.cos(a) * r, 64 + Math.sin(a) * r); }
   x.fill();
 });
+// sewing button: rim ring + four thread holes
+const buttonTex = () => canvasTex('button', 128, 128, (x) => {
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = '#bdbdbd'; x.lineWidth = 9; x.beginPath(); x.arc(64, 64, 52, 0, Math.PI * 2); x.stroke();
+  x.fillStyle = '#d6d6d6'; x.beginPath(); x.arc(64, 64, 40, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#1b1b22';
+  for (const [u, v] of [[50, 50], [78, 50], [50, 78], [78, 78]]) { x.beginPath(); x.arc(u, v, 8, 0, Math.PI * 2); x.fill(); }
+});
+// domino: plain edge strip, then a front face (3|5) and a back face (6|2), each split by a centre line
+const dominoTex = () => canvasTex('domino', 768, 128, (x) => {
+  const P = { 2: [[.27, .27], [.73, .73]], 3: [[.25, .25], [.5, .5], [.75, .75]], 5: [[.25, .25], [.75, .25], [.5, .5], [.25, .75], [.75, .75]], 6: [[.28, .24], [.72, .24], [.28, .5], [.72, .5], [.28, .76], [.72, .76]] };
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, 768, 128);
+  [[3, 5], [6, 2]].forEach(([a, b], f) => {
+    const ox = 256 + f * 256;
+    x.fillStyle = '#d9d4c8'; x.fillRect(ox, 0, 256, 6); x.fillRect(ox, 122, 256, 6); x.fillRect(ox, 0, 6, 128); x.fillRect(ox + 250, 0, 6, 128);
+    x.fillStyle = '#1b1b22'; x.fillRect(ox + 126, 14, 4, 100);
+    [a, b].forEach((n, h) => { for (const [u, v] of P[n]) { x.beginPath(); x.arc(ox + h * 128 + 10 + u * 108, 10 + v * 108, 10, 0, Math.PI * 2); x.fill(); } });
+  });
+});
 function itemModel(kind) {
   switch (kind) {
+    case 'acorn': {   // pointed nut, darker scaly cap, little stem
+      const nut = sphere(1, 16, 12), p = nut.attributes.position;
+      for (let i = 0; i < p.count; i++) { const y = p.getY(i), k = y < 0 ? 1 - 0.45 * (-y) * (-y) : 1; p.setXYZ(i, p.getX(i) * 0.25 * k, y * 0.31 - 0.06, p.getZ(i) * 0.25 * k); }
+      nut.computeVertexNormals();
+      const cap = new THREE.SphereGeometry(0.28, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2); cap.scale(1, 0.62, 1); cap.translate(0, 0.08, 0);
+      const stem = new THREE.CylinderGeometry(0.03, 0.04, 0.14, 6); stem.translate(0, 0.31, 0);
+      return { geo: merge([painted(nut, W), painted(cap, [0.62, 0.52, 0.42]), painted(stem, [0.5, 0.42, 0.34])]) };
+    }
+    case 'button': return { geo: painted(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 20), W), capMap: buttonTex(), capSide: 20 * 6 };
+    case 'domino': {
+      const g = new THREE.BoxGeometry(0.9, 0.46, 0.16), uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) { const f = Math.floor(i / 4), slot = f === 4 ? 1 : f === 5 ? 2 : 0; uv.setX(i, (slot + (slot ? uv.getX(i) : uv.getX(i) * 0.02)) / 3); }
+      return { geo: painted(g, W), map: dominoTex() };
+    }
+    case 'pawn': {   // turned profile: wide base, waist, collar, round head
+      const prof = [[0, -0.43], [0.26, -0.43], [0.27, -0.38], [0.23, -0.33], [0.2, -0.29], [0.13, -0.2], [0.1, -0.05], [0.09, 0.06], [0.16, 0.08], [0.16, 0.11], [0.08, 0.13], [0, 0.13]].map(([r, y]) => new THREE.Vector2(r, y));
+      const body = new THREE.LatheGeometry(prof, 16);
+      const head = sphere(0.14, 14, 10); head.translate(0, 0.24, 0);
+      return { geo: merge([painted(body, W), painted(head, W)]) };
+    }
     case 'marble': return { geo: painted(sphere(0.3, 16, 12), W), map: swirlTex() };
     case 'pingpong': return { geo: painted(sphere(0.52, 18, 12), W) };
     case 'egg': {   // narrower at the top, like a real egg
@@ -284,10 +323,10 @@ function newJar(cfg) {
   if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); [].concat(mesh.material).forEach(m => m.dispose()); mesh.dispose(); }
   const item = ITEMS[cfg.kind], model = itemModel(cfg.kind);
   const matOf = map => new THREE.MeshStandardMaterial({ roughness: item.rough, metalness: item.metal, vertexColors: true, map: map || null, emissive: new THREE.Color(cfg.accent), emissiveIntensity: 0.04 });
-  // tokens: plain metal rim, embossed star on both faces (cylinder groups: 0 side, 1 top, 2 bottom)
+  // tokens + buttons: plain rim, printed face on both sides (cylinder groups: 0 side, 1 top, 2 bottom)
   const mat = model.capMap ? [matOf(null), matOf(model.capMap), matOf(model.capMap)] : matOf(model.map);
   mesh = new THREE.InstancedMesh(model.geo, mat, Math.max(1, cfg.max));
-  if (model.capMap) { const g = mesh.geometry; g.clearGroups(); const per = g.attributes.position.count; const side = 6 * 6; g.addGroup(0, side, 0); g.addGroup(side, (per - side) / 2, 1); g.addGroup(side + (per - side) / 2, (per - side) / 2, 2); }
+  if (model.capMap) { const g = mesh.geometry; g.clearGroups(); const per = g.attributes.position.count; const side = model.capSide || 6 * 6; g.addGroup(0, side, 0); g.addGroup(side, (per - side) / 2, 1); g.addGroup(side + (per - side) / 2, (per - side) / 2, 2); }
   // The default bounding sphere is computed once, from whatever instances existed on the first frame (often none),
   // and never updated; three then culls the whole pile whenever that stale sphere leaves the view. That was the
   // "jar empties when I rotate it / my friend never saw anything" bug. The pile is always on screen, so no culling.

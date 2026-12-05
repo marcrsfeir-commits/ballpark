@@ -25,6 +25,10 @@ function shapeFor(kind, body) {
     case 'die': body.addShape(new CANNON.Box(new CANNON.Vec3(0.3, 0.3, 0.3))); break;
     case 'brick': body.addShape(new CANNON.Box(new CANNON.Vec3(0.48, 0.23, 0.24)), new CANNON.Vec3(0, 0.04, 0)); break;
     case 'duck': S(0.3, -0.13, -0.02); S(0.3, 0.13, -0.02); S(0.23, 0.2, 0.36); break;
+    case 'acorn': S(0.25, 0, -0.07); S(0.22, 0, 0.12); break;
+    case 'button': body.addShape(new CANNON.Cylinder(0.36, 0.36, 0.12, 10)); break;
+    case 'domino': body.addShape(new CANNON.Box(new CANNON.Vec3(0.45, 0.23, 0.08))); break;
+    case 'pawn': S(0.25, 0, -0.2); S(0.16, 0, 0.02); S(0.14, 0, 0.23); break;
     case 'sweet': S(0.26); S(0.14, -0.36); S(0.14, 0.36); break;
     default: S(0.42);   // gumball
   }

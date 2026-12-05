@@ -13,6 +13,10 @@ export const ITEMS = {
   die:      { name: 'dice',            one: 'die',            vol: 0.216, rough: 0.35, metal: 0,    colors: ['#f7f4ec', '#f7f4ec', '#d93030', '#2f6fe0', '#2e9e4f'], light: true },
   brick:    { name: 'toy bricks',      one: 'toy brick',      vol: 0.2,   rough: 0.3,  metal: 0,    colors: ['#d01b12', '#1a5fd0', '#f2cd37', '#237841', '#f4f4f4', '#fe8a18', '#2a3540'] },
   duck:     { name: 'rubber ducks',    one: 'rubber duck',    vol: 0.3,   rough: 0.38, metal: 0,    colors: ['#ffd21f', '#ffd21f', '#ffd21f', '#ffd21f', '#ffd21f', '#ff9ccf', '#8fd8ff'] },
+  acorn:    { name: 'acorns',          one: 'acorn',          vol: 0.12,  rough: 0.55, metal: 0,    colors: ['#b5763a', '#a8662e', '#c48a4a', '#9a5a28', '#8f6a3a'] },
+  button:   { name: 'buttons',         one: 'button',         vol: 0.06,  rough: 0.3,  metal: 0,    colors: ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#f5f5f5', '#8e24aa', '#fb8c00', '#3a3a44'] },
+  domino:   { name: 'dominoes',        one: 'domino',         vol: 0.08,  rough: 0.3,  metal: 0,    colors: ['#f7f4ec', '#f7f4ec', '#f3e6c4', '#e3ecf7'], light: true },
+  pawn:     { name: 'chess pawns',     one: 'chess pawn',     vol: 0.12,  rough: 0.4,  metal: 0,    colors: ['#f2ede2', '#f2ede2', '#2a2a30', '#2a2a30', '#c8a46a'] },
   sweet:    { name: 'wrapped sweets',  one: 'wrapped sweet',  vol: 0.1,   rough: 0.15, metal: 0.15, colors: ['#e53935', '#8e24aa', '#1e88e5', '#43a047', '#fdd835', '#fb8c00', '#ec407a'] },
 };
 export const KINDS = Object.keys(ITEMS);
