@@ -151,3 +151,16 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Verified (puppeteer, desktop 1280×860 + mobile 375×812): canvas renders cleanly, 0 console errors, no horizontal scroll, game loads and new shapes appear in daily.
 - Service worker rebuilt (ballpark-123bc5bc1a82, 19.1 MB precached). Emoji check passed.
 - Version: 2abb116.
+
+## 2026-12-05 (Sat) — JARFUL: 4 new things to count (11 → 15) + phone title fix
+- New item types, each a merged one-draw-call model with matching cannon collision shapes: **acorns** (pointed nut, darker cap, stem), **sewing buttons** (thin cylinder, printed rim + 4 holes on both faces via capMap; `capSide` now per model), **dominoes** (box with a 3|5 front and 6|2 back face texture), **chess pawns** (lathe profile + head; white, black and boxwood).
+- Help text mentions pawns and dominoes. UPDATED badge note: "New: acorns, buttons, dominoes and chess pawns".
+- Phone fix: the BALLPARK back pill sat on top of the JARFUL title below 980 px wide; the card now starts 46 px lower there.
+- Note: adding kinds shifts the seeded kind/jar picks, so today's Daily jars changed for anyone who hadn't played yet (saved results untouched).
+- Verified (puppeteer, SW bypassed): all 4 new kinds × all 7 containers settle with counted = drawn, 0 removed, 0 errors; 5-round daily runs in vase/bowl/tank/mug all exact; Fill To pours to 278–320 items (pawns in the bowl, dominoes in the vase, buttons in the mug, acorns in the tank) with 0 escapes; 1280×860 + 375×812 hub and Jarful: 0 errors, no horizontal scroll, pill no longer overlaps the title; pawn pour at CPU throttle 6× still exact. Screenshots looked right.
+- Version: 6ab4ee0.
+
+### Ideas
+- Going Once: lots 53–82 (added 11-25/11-27) have NO photos, against Marc's rule — needs a photo sprint (Wikimedia, credits.json) or those lots should be dropped.
+- Jarful: a "mixed jar" round (two kinds, count only one), more containers (hourglass-free convex ones: wine glass bowl, square vase).
+- To Scale: 30 curated pairs cycle every 15 days; add more once new silhouettes are made.
