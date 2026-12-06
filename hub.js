@@ -135,6 +135,16 @@ const GAMES = [
     bg: 'linear-gradient(160deg,#667eea 0%,#764ba2 100%)', accent: '#fff', onAccent: '#667eea', glow: 'rgba(102,126,234,.3)',
     art: `<svg viewBox="0 0 96 96" aria-hidden="true">${[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].map(i=>`<rect x="${4+(i%4)*21}" y="${4+Math.floor(i/4)*21}" width="19" height="19" rx="3" fill="${i===0?'#667eea':'#764ba2'}"/><text x="${13.5+(i%4)*21}" y="${20+Math.floor(i/4)*21}" text-anchor="middle" font-size="10" font-weight="bold" fill="#fff">${i%4+1}</text>`).join('')}</svg>`,
   },
+  {
+    id: 'teeter', name: 'TEETER', path: 'games/teeter/', insp: 'original balance game',
+    blurb: 'A plank on a pivot and one more weight on the hook. Drop it where the plank stays perfectly level. Five loads a day.',
+    bg: 'linear-gradient(165deg,#1d4256 0%,#10202b 65%,#08121a 100%)', accent: '#ff8a5c', onAccent: '#2a0f02', glow: 'rgba(255,138,92,.3)',
+    art: `<svg viewBox="0 0 110 80" aria-hidden="true"><rect x="0" y="70" width="110" height="10" fill="#3b6b4a"/><path d="M55 46 L43 70 H67 Z" fill="#ff8a5c" stroke="#a84b26" stroke-width="2"/>
+      <g transform="rotate(-5 55 46)"><rect x="5" y="40" width="100" height="6" rx="2" fill="#e2b77a" stroke="#8a5a2b" stroke-width="1.4"/>
+      <rect x="12" y="20" width="20" height="20" rx="2" fill="#c08a4e" stroke="#6d4520" stroke-width="1.4"/><path d="M15 37 L29 23" stroke="#a06c36" stroke-width="3"/>
+      <circle cx="84" cy="32" r="8" fill="#3a414b"/><path d="M78 27 A6 6 0 0 1 90 27" stroke="#2b3038" stroke-width="2.6" fill="none"/></g>
+      <path d="M62 2 V12" stroke="#cfe7f0" stroke-width="1.6"/><circle cx="62" cy="19" r="7" fill="#5b21b6"/><path d="M62 28 V36" stroke="#ff8a5c" stroke-width="1.4" stroke-dasharray="2 2"/></svg>`,
+  },
 ];
 
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
