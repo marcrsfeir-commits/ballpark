@@ -164,3 +164,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - Going Once: lots 53–82 (added 11-25/11-27) have NO photos, against Marc's rule — needs a photo sprint (Wikimedia, credits.json) or those lots should be dropped.
 - Jarful: a "mixed jar" round (two kinds, count only one), more containers (hourglass-free convex ones: wine glass bowl, square vase).
 - To Scale: 30 curated pairs cycle every 15 days; add more once new silhouettes are made.
+
+## 2026-12-06 (Sun) — NEW GAME: TEETER (19 games)
+- `games/teeter/` (index.html, style.css, game.js). Original balance puzzle: a plank on a pivot with 1–3 loads already on it, one more weight hangs from a cable. Drag it (or arrows, Shift = fine) and press Drop: it lands, the chocks pull away and the plank tilts by how far off you were (spring-damped, hits the ground past ~1.6 m off). Balance point x* = -sum(m*x)/M; the dashed outline shows it after each drop. Ruler ticks every 0.5 m, no position readout.
+- Daily = 5 date-seeded loads (same for everyone), levels 1–5: one load, two on one side, both sides, three mixed, then half-kilo masses. Score per load 100 − 60·err − 40·err² (≤ 3 cm = 100), /500. Practice endless with running average. 12 drawn load kinds (crate, anvil, kettlebell, sandbag, suitcase, tire, toolbox, paint bucket, pumpkin, watermelon, bowling ball, book stack). Stacking works if you drop onto another load. Mass tags avoid each other and the loads.
+- Keys `ballpark.teeter.daily/stats/practice/muted`; test hooks `window.__teeter` (state, make, setAim, drop); test script %TEMP%/bp-pptr/teeter.mjs.
+- Hub: card + drawn seesaw icon, "nineteen" games, 0 / 19, meta description.
+- Verified (puppeteer, SW bypassed, 1280×860 + 375×812): 7,500 generated rounds all exactly balanced at x* with 0.75 ≤ |x*| ≤ 3.9; real mouse drag + Drop on load 1 (92), exact (100), 0.40 m (69), 1.60 m (0, plank hits the ground), keyboard arrows + Enter (97); results 358/500, share text copied, hub card shows "TODAY · 358/500" and SCORECARD row, reload shows "See today's result", practice works; 0 console errors, no horizontal scroll, emoji check passed. Screenshots looked right after two fixes (animation stalled after landing when shake ended before the chocks released; mass tags overlapped on stacked drops; scene sat at the very bottom on phones).
+- Version: cd02c41.
+
+### Ideas
+- TEETER: an offset-pivot round where the plank's own weight counts; a "two weights to place" hard round; a phone zoom so loads look bigger at 375 px.
