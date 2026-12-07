@@ -643,6 +643,17 @@ export function packArt(id) {
         for (const [x, y, c] of [[7, 15, '#a0703e'], [10, 19, '#6b4220'], [6, 18, '#5a3a1a'], [20, 18, '#4f3016'], [23, 16, '#8b5a2b'], [18, 22, '#8b5a2b'], [13, 8, '#86c06a'], [18, 9, '#4f8a33'], [9, 9, '#86c06a'], [21, 8, '#86c06a']]) px(g, x, y, c);
         break;
       }
+      case 'starwars': { // glowing laser sword on a starfield
+        g.fillStyle = '#9aa3b5'; poly(g, [10, 15, 14, 19, 7, 26, 3, 22]);
+        snap(g, w, h); shade(g, w, h, '#d8dde8', '#5d6577');
+        g.fillStyle = '#1b1f2a'; poly(g, [8, 18, 11, 21, 10, 22, 7, 19]); poly(g, [5, 21, 8, 24, 7, 25, 4, 22]);
+        px(g, 11, 15, '#e3350d');
+        pline(g, 13, 15, 26, 2, '#2f7fd0'); pline(g, 11, 15, 25, 1, '#2f7fd0'); pline(g, 13, 17, 27, 3, '#2f7fd0');
+        pline(g, 12, 16, 26, 2, '#7cc8ff'); pline(g, 12, 15, 25, 2, '#7cc8ff'); pline(g, 13, 16, 26, 3, '#7cc8ff');
+        pline(g, 13, 15, 25, 3, '#f2fbff');
+        for (const [x, y] of [[4, 5], [9, 2], [25, 19], [21, 24], [3, 13], [28, 11], [16, 6]]) px(g, x, y, '#cfd8ff');
+        break;
+      }
       default: {
         const k = krill('krill', 0);
         g.drawImage(k, 0, 2);
