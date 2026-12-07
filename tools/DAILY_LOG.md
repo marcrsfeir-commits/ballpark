@@ -175,3 +175,13 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - TEETER: an offset-pivot round where the plank's own weight counts; a "two weights to place" hard round; a phone zoom so loads look bigger at 375 px.
+
+## 2026-12-07 (Mon) — KRILLDIVE: new Star Wars pack (45 → 46 packs)
+- `krilldive/data/packs/starwars` (source of truth), synced into the hub. 21 prompts / 1,657 answers: Jedi, Sith and dark side users, planets, droids, ships and vehicles, species, movies and series, live-action actors, bounty hunters, weapons, Rebels/Resistance, Imperials/First Order, creatures, The Mandalorian, clone troopers, cities and bases, trooper types, factions, animated-series characters, video games, and crew (directors, writers, composers). Krillions include Yaddle, Ord Mantell, Huyang, Ebon Hawk, Zuckuss, Admiral Ozzel, Dianoga, Kuiil, Hevy, Tosche Station, Purge trooper, Yoda Stories, Leigh Brackett.
+- Emblem: pixel laser sword on a starfield in `js/sprites.js` packArt('starwars'). UPDATED note: "New: Star Wars pack (21 prompts)".
+- Hub copy matched the source before syncing (only the injected index.html lines differ).
+- Verified: `node tools/validate.js data/packs/starwars` → 0 errors (1 warning: bounty hunters has 30 answers, a small closed set); dupes.mjs only flags word overlap with movies-15 "Name a Star Wars character" (subsets, kept). Real engine `matchAnswer` on ~170 typical inputs (vader, kotor, battlefront 2, r2d2, falcon, chewie, episode 1, 99...) all resolve correctly after adding aliases; nonsense (batman, klingon, enterprise) is rejected. Puppeteer (SW bypassed) 1280×860 + 375×812: pack card shows with emblem, CH 1 played 3 prompts (Yaddle → krillion +100, vader → Darth Vader plankton, Ord Mantell → krillion), 0 console errors, no horizontal scroll; hub 0 errors, KRILLDIVE UPDATED pill shows the note. Screenshots looked right.
+- Version: 26ab9ec.
+
+### Ideas
+- KRILLDIVE: more fan packs in the same style (Harry Potter, Marvel, Lego, Zelda); a bigger bounty-hunter list if more canon names appear.
