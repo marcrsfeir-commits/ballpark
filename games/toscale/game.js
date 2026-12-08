@@ -1,5 +1,5 @@
 // TO SCALE — resize the red silhouette to its real size next to the blue reference.
-import { OBJECTS, PAIRS } from './objects.js';
+import { OBJECTS, PAIRS, PAIRS_V1, PAIRS_CUT } from './objects.js';
 
 const BP = window.Ballpark;
 const store = BP.store('toscale');
@@ -49,10 +49,14 @@ function dims(o, size) {
 // ---------- rounds ----------
 function roundsFor(n) {
   const r = BP.rng('toscale:' + n + ':' + BP.deviceSeed());
-  const curated = PAIRS.slice();
-  const cyc = BP.rng('toscale-pairs:' + Math.floor((n - 1) / 15) + ':' + BP.deviceSeed());
+  // Each cycle shuffles the curated pairs and deals two a day until they run out, so none repeats within a cycle.
+  // Days before PAIRS_CUT keep the original 30-pair, 15-day cycle so old dailies replay exactly as they were.
+  const v2 = n >= PAIRS_CUT;
+  const curated = v2 ? PAIRS.slice() : PAIRS.slice(0, PAIRS_V1);
+  const len = Math.floor(curated.length / 2), k = v2 ? n - PAIRS_CUT : n - 1;
+  const cyc = BP.rng('toscale-pairs:' + (v2 ? 'v2:' : '') + Math.floor(k / len) + ':' + BP.deviceSeed());
   for (let i = curated.length - 1; i > 0; i--) { const j = Math.floor(cyc() * (i + 1)); [curated[i], curated[j]] = [curated[j], curated[i]]; }
-  const out = curated.slice(((n - 1) % 15) * 2, ((n - 1) % 15) * 2 + 2);
+  const out = curated.slice((k % len) * 2, (k % len) * 2 + 2);
   while (out.length < 5) {
     const a = OBJECTS[Math.floor(r() * OBJECTS.length)], b = OBJECTS[Math.floor(r() * OBJECTS.length)];
     const ra = dims(a, a.size), rb = dims(b, b.size), ratio = Math.max(ra.h, rb.h) / Math.min(ra.h, rb.h);

@@ -130,8 +130,18 @@ export const OBJECTS = [
 ];
 
 // Curated pairs that people get wrong: [reference, target]
+// Days before PAIRS_CUT only ever drew from the first PAIRS_V1 pairs (keeps old dailies and today's run unchanged).
+export const PAIRS_V1 = 30;
+export const PAIRS_CUT = 86; // puzzle No. 86 = 2026-12-09
 export const PAIRS = [
   ['tuna', 'bison'], ['yacht', 'a380'], ['chichen', 'christ'], ['dodo', 'elephant'], ['bigben', 'eiffel'], ['cab', 'polar'], ['f1', 'shark'], ['pisa', 'liberty'], ['titanic', 'eiffel'], ['saturn', 'liberty'], ['trex', 'bus'], ['pyramid', 'empire'], ['wolf', 'hippo'], ['fridge', 'rhino'], ['bee', 'hamster'], ['whale', 'a380'],
   ['jet', 'an225'], ['shard', 'skytree'], ['horse', 'david'], ['bike', 'smart'], ['car', 'f40'], ['giraffe', 'ostrich'], ['ladybug', 'monarch'],
   ['golfball', 'chessking'], ['football', 'amfootball'], ['guitar', 'violin'], ['heli', 'b737'], ['tram', 'shuttle'], ['tokyotower', 'londoneye'], ['iss', 'hindenburg'],
+  // added 2026-12-08 (used from puzzle No. 86 on)
+  ['concorde', 'b737'], ['sr71', 'b737'], ['hindenburg', 'titanic'], ['iss', 'a380'], ['lunarmodule', 'giraffe'], ['washington', 'gatewayarch'], ['spaceneedle', 'gatewayarch'],
+  ['atomium', 'bigben'], ['londoneye', 'pyramid'], ['fernsehturm', 'eiffel'], ['cntower', 'taipei'], ['skytree', 'empire'], ['washington', 'pyramid'], ['david', 'giraffe'],
+  ['mammoth', 'elephant'], ['ostrich', 'camel'], ['penguin', 'dodo'], ['flamingo', 'kangaroo'], ['polar', 'gorilla'], ['beetle', 'fiat500'], ['smart', 'moto'],
+  ['delorean', 'cab'], ['cessna', 'firetruck'], ['whale', 'bus'], ['dolphin', 'shark'], ['tiger', 'lizard'], ['trophy', 'bowlingpin'], ['violin', 'racket'],
+  ['basketball', 'football'], ['pineapple', 'bottle'], ['monarch', 'hamster'], ['snail', 'golfball'], ['sunflower', 'trumpet'], ['balloon', 'christ'], ['windmill', 'bigben'],
+  ['saturn', 'windmill'], ['bathtub', 'seal'], ['snowman', 'kangaroo'],
 ];
