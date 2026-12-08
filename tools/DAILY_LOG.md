@@ -185,3 +185,13 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - KRILLDIVE: more fan packs in the same style (Harry Potter, Marvel, Lego, Zelda); a bigger bounty-hunter list if more canon names appear.
+
+## 2026-12-08 (Tue) — TO SCALE: 38 new curated daily pairs (30 → 68)
+- Each daily has 2 hand-picked "people get this wrong" pairs + 3 random ones. The 30 curated pairs cycled every 15 days; now 68 pairs, a 34-day cycle with no repeats. New ones use objects added 11-28 that had never been curated: Concorde vs 737, SR-71 vs 737, Hindenburg vs Titanic, ISS vs A380, Lunar Module vs giraffe, Washington Monument / Space Needle vs Gateway Arch, Atomium vs Big Ben, London Eye vs Great Pyramid, Berlin TV Tower vs Eiffel, CN Tower vs Taipei 101, Skytree vs Empire State, David vs giraffe, mammoth vs elephant, penguin vs dodo, Beetle vs Fiat 500, DeLorean vs black cab, Cessna vs fire engine, trophy vs bowling pin, pineapple vs wine bottle, bathtub vs seal and more. Sizes are the existing ones in objects.js (no new facts).
+- Save safety: `PAIRS_CUT = 86` (2026-12-09). Days before it still draw from the first 30 pairs with the old seed/cycle, so today's in-progress daily and every archive day replay exactly as before.
+- Verified: node test running the real `roundsFor` from HEAD vs working copy → days 1–85 identical (85/85); all 68 pairs' ids + silhouettes exist; days 86–119 show all 68 curated pairs, 0 repeats. Drawn-height ratios of new pairs 1.0–3.2. Puppeteer (SW bypassed, Date faked to 2026-12-09) 1280×860 + 375×812: day 86 opens with Hot-air balloon vs Christ the Redeemer and Saturn V vs wind turbine, 5 rounds play to the results card; today (No. 85) also plays through; 0 console errors, no horizontal scroll. Hub UPDATED pill shows the note, 0 errors both widths. Screenshots looked right.
+- Version: dea7f2b.
+
+### Ideas
+- To Scale: on the final reveal of a tiny-vs-tiny round the phone canvas can sit zoomed with the two name labels overlapping at the baseline ("Golden retriever"/"Fire engine" seen in a test) — check label collision.
+- To Scale: more silhouettes (need rembg venv) → more pairs.
