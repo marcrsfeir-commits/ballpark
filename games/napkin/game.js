@@ -151,13 +151,16 @@ function renderResult(q, ans) {
   for (const x of c) { const i = Math.floor((x - lo) / (hi - lo) * 25); if (i >= 0 && i < 25) bins[i]++; }
   const max = Math.max(...bins);
   const pos = x => Math.min(99, Math.max(1, (x - lo) / (hi - lo) * 100));
+  // when the two tags would overlap, push Answer and You to opposite sides of their lines
+  const pa = pos(la), pg = pos(Math.log10(ans.guess)), near = Math.abs(pa - pg) < 14, youRight = pg >= pa;
+  const side = r => near ? (r ? ' class="r"' : ' class="l"') : '';
   app.innerHTML = `<section class="card">${header(q)}
     <div class="panels"><div class="panel"><small>YOU GUESSED</small><b>${fmt(ans.guess)}</b><em>${q.unit}</em></div>
       <div class="panel ans"><small>ANSWER</small><b>${fmt(q.a)}</b><em>${q.unit}</em></div></div>
     <div class="verdict"><div><small>YOU LANDED</small><div class="ratio">${v}</div><div class="rlabel">${label}</div>
       <div class="closer">closer than ${closer}% of players · +${ans.pts} pts</div></div>
       <div><small>HOW EVERYONE GUESSED</small><div class="hist">${bins.map((b, i) => `<i style="height:${Math.max(3, b / max * 100)}%;animation-delay:${i * 18}ms"></i>`).join('')}
-        <div class="mark answer" style="left:${pos(la)}%"><span>Answer</span></div><div class="mark" style="left:${pos(Math.log10(ans.guess))}%"><span>You</span></div></div>
+        <div class="mark answer" style="left:${pa}%"><span${side(!youRight)}>Answer</span></div><div class="mark" style="left:${pg}%"><span${side(youRight)}>You</span></div></div>
         <div class="axis"><span>${short(10 ** lo)}</span><span>${short(q.a)}</span><span>${short(10 ** hi)}</span></div><div class="sim">simulated crowd</div></div></div>
     <details><summary>NAPKIN MATH</summary><p>${q.n}</p></details>
     <div class="next"><button class="lock ready" id="next">${qi < 2 ? `QUESTION ${qi + 2} →` : 'SEE RESULTS →'}</button></div></section>`;
