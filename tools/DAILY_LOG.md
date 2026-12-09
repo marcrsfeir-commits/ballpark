@@ -195,3 +195,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - To Scale: on the final reveal of a tiny-vs-tiny round the phone canvas can sit zoomed with the two name labels overlapping at the baseline ("Golden retriever"/"Fire engine" seen in a test) — check label collision.
 - To Scale: more silhouettes (need rembg venv) → more pairs.
+
+## 2026-12-09 (Wed) — NAPKIN: fixed the 12-02 question batch + Answer/You tag overlap
+- Audit of the 16 questions added 12-02 (indexes 196–211, shown first to everyone because new ones are picked first) found real errors: "5 pianos" answer 450 (note said 440), blood vessels answer 100 km (note said 60,000, and it repeated Q91), rice per teaspoon 60 (really ~200), stars-vs-sand answer 1000 (note said 10x), a 4K-video question whose answer contradicted its note, a nonsense sleep-debt question, repeats of King James Bible (Q73) and Sun volume (Q7), a cigar/tar question, and 3 photo keys with no photo (drawn badge).
+- Rewrote them IN PLACE (saved days store question indexes; comment in questions.js says so). 10 new: thunder seconds per km (2.9), equator spin speed (1,670 km/h), A4 sheet weight (5 g), water in a 70 kg body (42 L), Wright brothers' first flight (12 s), Moon orbits per year (13.4), Channel Tunnel (50 km), Lake Baikal depth (1,642 m), marathon (42.195 km), Earths between Earth and Moon (30). Kept with fixed answers/notes: swallows (600), 60 Hz refreshes (216,000), 24 h at 100 km/h (2,400), rice per teaspoon (now 200), fall from 10 km (180 s), 256 GB of 10 MB photos (25,600).
+- Result screen: on a spot-on or close guess the "Answer" and "You" tags drew on top of each other ("A You r"); now they sit on opposite sides of their lines when within 14% of the histogram width.
+- Verified: node check of all 212 questions: no duplicate texts, every photo key is in pic.js HAVE (0 badges). Puppeteer (SW bypassed) 1280×860 + 375×812: each of the 16 changed questions forced into today's set and played with its exact answer → text matches, "Spot On", 300/300 on all 6 sets; no horizontal scroll; 0 console errors. Tag overlap checked with guesses 0.5 / 2.3 / 2.9 / 40 on 2.9 → no overlap. Hub 0 errors both widths. Screenshots looked right.
+- Known side effect: someone who already played one of the replaced indexes sees the new question text next to their old score in the archive. Scores untouched.
+- Version: b4ff62b.
+
+### Ideas
+- Napkin: audit the 11-28 batch (indexes 89–195) the same way; some answers are moving targets (websites, Spotify songs, internet users) and could use a "as of 2024" in the question.
