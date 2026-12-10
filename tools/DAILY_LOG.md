@@ -206,3 +206,13 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - Napkin: audit the 11-28 batch (indexes 89–195) the same way; some answers are moving targets (websites, Spotify songs, internet users) and could use a "as of 2024" in the question.
+
+## 2026-12-10 (Thu) — TO SCALE: object names no longer overlap on the canvas
+- Fixes the 12-08 idea. The two names under the silhouettes were each centred under their object, so with small objects close together (dog vs fire engine, ladybird vs bee, Chichén Itzá vs Christ the Redeemer) they drew on top of each other or ran off the canvas edge. New `labels()` in game.js measures both names, pushes them apart (10 px gap), clamps them inside the canvas and, as a last resort, drops the target name to a second line.
+- "your guess" tag (after Lock In) is now drawn after the target with a dark outline and kept on the canvas, so the red silhouette no longer covers it.
+- Test hook `window.__toscale` (labels, set(ref, tgt, start), ids); test script %TEMP%/bp-pptr/toscale-labels.mjs.
+- Verified (puppeteer, SW bypassed): every curated pair + 150 random pairs at 3 guess sizes, plus 40 reveals with extreme guesses → 706 layouts per width; old centred layout collided/clipped in 182 (375 px) and 105 (1280 px), new layout 0 at both widths, second-line wrap never needed. 0 console errors, no horizontal scroll at 375×812 and 1280×860; hub shows the UPDATED note, 0 errors. Screenshots looked right.
+- Version: 6e6180d.
+
+### Ideas
+- To Scale: on phones the resize-handle arrow can sit next to the zoom buttons when the target is tall; maybe move the zoom stack left or hide the arrow there.
