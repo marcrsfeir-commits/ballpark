@@ -143,25 +143,47 @@ function draw() {
     return { x, y: ground - h, w, h };
   };
   const rb = put(ref, rd, BLUE);
-  label(ref.name, rb, ground, BLUE);
   x += rd.w * ppm + PAD;
   if (revealed) {                                        // ghost of your guess
     const gd = dims(tgt, guess), gw = gd.w * ppm, gh = gd.h * ppm;
     g.globalAlpha = 0.28; g.drawImage(silhouette(tgt, '#ffffff'), x, ground - gh, gw, gh); g.globalAlpha = 1;
     g.setLineDash([6, 5]); g.strokeStyle = '#ffffffaa'; g.lineWidth = 1.5; g.strokeRect(x, ground - gh, gw, gh); g.setLineDash([]);
-    g.fillStyle = '#c9cfe0'; g.font = '700 10px Consolas, monospace'; g.fillText('your guess', x, ground - gh - 6);
   }
   tgtBox = put(tgt, td, RED, revealed ? 0.85 : 1);
-  label(tgt.name, tgtBox, ground, '#ff5a63');
+  if (revealed) {                                        // tag on top of everything, kept on the canvas
+    const gh = dims(tgt, guess).h * ppm;
+    g.font = '700 10px Consolas, monospace'; g.lineJoin = 'round';
+    const tx = Math.min(W - 4 - g.measureText('your guess').width, x), ty = Math.max(12, ground - gh - 6);
+    g.strokeStyle = 'rgba(10,14,28,.85)'; g.lineWidth = 3; g.strokeText('your guess', tx, ty);
+    g.fillStyle = '#c9cfe0'; g.fillText('your guess', tx, ty);
+  }
+  labels(ref.name, rb, tgt.name, tgtBox, ground, W);
   if (!revealed) {                                       // resize handle
     const hx = tgtBox.x + tgtBox.w + 10, hy = Math.max(14, tgtBox.y - 10);
     g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(hx - 7, hy + 7); g.lineTo(hx + 5, hy - 5); g.moveTo(hx - 1, hy - 5); g.lineTo(hx + 5, hy - 5); g.lineTo(hx + 5, hy + 1); g.stroke();
   }
 }
-function label(text, b, ground, color) {
-  g.fillStyle = color; g.font = '600 11px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center';
-  g.fillText(text.length > 26 ? text.slice(0, 25) + '…' : text, b.x + b.w / 2, ground + 18); g.textAlign = 'left';
+// Names under the two silhouettes. Centred under each one, but when the objects are
+// small and close the names would overlap, so they get pushed apart, kept on the
+// canvas, and the target name drops to a second line if they still don't fit.
+const short = t => t.length > 26 ? t.slice(0, 25) + '\u2026' : t;
+function labels(aText, a, bText, b, ground, W) {
+  g.font = '600 11px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'left';
+  const at = short(aText), bt = short(bText), GAP = 10, M = 4;
+  const aw = g.measureText(at).width, bw = g.measureText(bt).width;
+  let ax = a.x + a.w / 2 - aw / 2, bx = b.x + b.w / 2 - bw / 2, by = ground + 18;
+  const over = ax + aw + GAP - bx;
+  if (over > 0) { ax -= over / 2; bx += over / 2; }
+  ax = Math.max(M, ax); bx = Math.min(W - M - bw, bx);
+  if (ax + aw + GAP > bx) {                              // still touching: shove right, then wrap
+    bx = Math.min(W - M - bw, ax + aw + GAP);
+    if (ax + aw + GAP > bx) { bx = Math.min(W - M - bw, Math.max(M, b.x + b.w / 2 - bw / 2)); by = ground + 33; }
+  }
+  g.fillStyle = BLUE; g.fillText(at, ax, ground + 18);
+  g.fillStyle = '#ff5a63'; g.fillText(bt, bx, by);
+  lastLabels = { a: [ax, ground + 18, aw], b: [bx, by, bw], W, boxes: [a.x, a.w, b.x, b.w], names: [at, bt] };
 }
+let lastLabels = null;
 
 // ---------- input ----------
 const clampGuess = v => Math.min(byId[rounds[ri].tgt].size * 60, Math.max(byId[rounds[ri].tgt].size / 60, v));
@@ -311,3 +333,8 @@ if (qs.get('gallery')) {
 loadDay(Number(qs.get('day')) || today);
 if (!store.get('seenHelp', false)) { store.set('seenHelp', true); $('#helpBtn').click(); }
 draw();
+window.__toscale = {                                  // test hooks
+  get labels() { return lastLabels; },
+  set(ref, tgt, start) { rounds = [{ ref, tgt, start }]; ri = 0; startRound(); },
+  ids: () => OBJECTS.map(o => o.id),
+};
