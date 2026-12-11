@@ -21,6 +21,24 @@ export const ITEMS = {
 };
 export const KINDS = Object.keys(ITEMS);
 
+// Pick Out mode: clearly different colours per item, with a name to ask for ("how many RED gumballs?").
+// No two shades in a set that a player could mix up (no red next to orange or pink).
+export const PICK = {
+  gumball: [['#e53935', 'red'], ['#fdd835', 'yellow'], ['#1e88e5', 'blue'], ['#43a047', 'green'], ['#f5f5f5', 'white'], ['#8e24aa', 'purple']],
+  marble:  [['#4fc3f7', 'blue'], ['#81c784', 'green'], ['#e57373', 'red'], ['#fff176', 'yellow'], ['#ba68c8', 'purple']],
+  egg:     [['#e2b93b', 'gold'], ['#c9ccd6', 'silver'], ['#d83a3a', 'red'], ['#2f6fd6', 'blue'], ['#2e9e4f', 'green'], ['#8a3fc2', 'purple']],
+  bean:    [['#d32f2f', 'red'], ['#ffeb3b', 'yellow'], ['#2e9e4f', 'green'], ['#f5f5f5', 'white'], ['#2b2b2b', 'black'], ['#9c27b0', 'purple']],
+  die:     [['#f7f4ec', 'white'], ['#d93030', 'red'], ['#2f6fe0', 'blue'], ['#2e9e4f', 'green']],
+  brick:   [['#d01b12', 'red'], ['#1a5fd0', 'blue'], ['#f2cd37', 'yellow'], ['#237841', 'green'], ['#f4f4f4', 'white'], ['#2a3540', 'black']],
+  duck:    [['#ffd21f', 'yellow'], ['#ff9ccf', 'pink'], ['#8fd8ff', 'blue']],
+  button:  [['#e53935', 'red'], ['#1e88e5', 'blue'], ['#fdd835', 'yellow'], ['#43a047', 'green'], ['#f5f5f5', 'white'], ['#3a3a44', 'black']],
+  pawn:    [['#f2ede2', 'white'], ['#2a2a30', 'black'], ['#c8a46a', 'wooden']],
+  sweet:   [['#e53935', 'red'], ['#8e24aa', 'purple'], ['#1e88e5', 'blue'], ['#43a047', 'green'], ['#fdd835', 'yellow']],
+  token:   [['#e3b23c', 'gold'], ['#cfd3da', 'silver'], ['#c07a4a', 'copper']],
+  pingpong: [['#f6f4ee', 'white'], ['#ff8a1e', 'orange']],
+};
+export const PICK_KINDS = Object.keys(PICK);
+
 // R = bottom radius, top = rim radius (round); Rx/Rz = half width/depth (rect). H = rim height.
 export const JARS = {
   cylinder: { name: 'jar',       R: 3,   top: 3,    H: 6 },

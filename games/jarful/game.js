@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Runner } from './sim.js';
-import { ITEMS, KINDS, JARS, JAR_TYPES, capacity, MAX_BODIES } from './catalog.js';
+import { ITEMS, KINDS, JARS, JAR_TYPES, PICK, PICK_KINDS, capacity, MAX_BODIES } from './catalog.js';
 
 const BP = window.Ballpark;
 const store = BP.store('jarful');
@@ -80,7 +80,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 });
 
 // ---------- jar + items ----------
-let mesh = null, jarGroup = null, spec = null, dims = null;
+let mesh = null, jarGroup = null, spec = null, dims = null, flags = null;
 // Every item is ONE geometry (merged parts, per-vertex colours for fixed details like a duck's beak or candy-corn
 // stripes) drawn with one InstancedMesh, so a full jar is still a single draw call. Sizes match sim.js shapeFor().
 function painted(g, rgb) {
@@ -308,7 +308,7 @@ function onSnap(s) {
   applySnap(s);
   if (s.topY > dims.Hv - 0.45) { dims.Hv = s.topY + 0.5; buildJarVisual(spec.accent); fitCamera(false); }
   if (s.removed) console.warn(`Jarful: ${s.removed} item(s) left the jar and were not counted`);
-  if (phase === 'dropping') { spec.count = s.n; if (spec.summary) phase = 'shown'; else beginGuess(); }
+  if (phase === 'dropping') { spec.count = s.n; if (flags) spec.answer = flags.slice(0, s.n).filter(Boolean).length; if (spec.summary) phase = 'shown'; else beginGuess(); }
   else if (phase === 'finishing') { spec.count = s.n; scoreRound(spec.target); }
 }
 
@@ -335,7 +335,19 @@ function newJar(cfg) {
   palette.length = 0;
   // real colours per item (a few shades of each), picked from the jar's own seeded rng
   const cols = item.colors.map(h => new THREE.Color(h));
-  for (let i = 0; i < mesh.instanceMatrix.count; i++) {
+  flags = null;
+  if (cfg.pick) {
+    // Pick Out: exactly T of the slots get the asked-for colour, the rest get the other colours of the set.
+    // The answer is taken later from the slots actually drawn (see onSnap), so it always matches the jar.
+    const N = mesh.instanceMatrix.count, T = Math.max(3, Math.min(N - 2, Math.round(N * cfg.pick.p)));
+    flags = Array.from({ length: N }, (_, i) => i < T);
+    for (let i = N - 1; i > 0; i--) { const j = Math.floor(cfg.rand() * (i + 1)); [flags[i], flags[j]] = [flags[j], flags[i]]; }
+    const tc = new THREE.Color(cfg.pick.hex), others = cfg.pick.others.map(h => new THREE.Color(h));
+    for (let i = 0; i < N; i++) {
+      const c = (flags[i] ? tc : others[Math.floor(cfg.rand() * others.length)]).clone().offsetHSL(0, 0, (cfg.rand() - 0.5) * 0.04);
+      palette.push(c); mesh.setColorAt(i, c);
+    }
+  } else for (let i = 0; i < mesh.instanceMatrix.count; i++) {
     const c = cols[Math.floor(cfg.rand() * cols.length)].clone().offsetHSL(0, 0, (cfg.rand() - 0.5) * 0.06);
     palette.push(c); mesh.setColorAt(i, c);
   }
@@ -377,25 +389,34 @@ function loop(now) {
   if (!contextLost) renderer.render(scene, camera);
   if (DEBUG) document.title = `${phase} ${spawned}/${spec?.count} ${Math.ceil(timeLeft)}`;
 }
-if (DEBUG) window.__jarful = () => ({ phase, kind: spec?.kind, jar: spec?.jar, Hv: dims?.Hv, shown: mesh?.count ?? 0, count: spec?.count, inJar: latest?.frozen ? latest.n : null, removed: latest?.removed ?? 0, topY: latest?.topY, jarH: dims?.Hv, worker: !!worker, frustumCulled: mesh?.frustumCulled, dpr: renderer.getPixelRatio(), steps: latest?.steps, calls: renderer.info.render.calls, tris: renderer.info.render.triangles });
+if (DEBUG) window.__jarful = () => ({ phase, kind: spec?.kind, jar: spec?.jar, Hv: dims?.Hv, shown: mesh?.count ?? 0, count: spec?.count, pick: spec?.pick?.name, answer: spec?.answer, flagsDrawn: flags && mesh ? flags.slice(0, mesh.count).filter(Boolean).length : null, inJar: latest?.frozen ? latest.n : null, removed: latest?.removed ?? 0, topY: latest?.topY, jarH: dims?.Hv, worker: !!worker, frustumCulled: mesh?.frustumCulled, dpr: renderer.getPixelRatio(), steps: latest?.steps, calls: renderer.info.render.calls, tris: renderer.info.render.triangles });
 resize();
 requestAnimationFrame(loop);
 
 // ---------- modes ----------
 let mode = 'daily', round = 0, results = [], streak = 0, dailyDone = null;
 const today = BP.today(), dayNo = BP.dayNumber('2026-09-15');
-function cfgFor(rand, i, fill = false) {
-  const ranges = [[12, 40], [30, 80], [50, 140], [80, 220], [120, 300]][Math.min(i, 4)];
+function cfgFor(rand, i, fill = false, pickOut = false) {
+  const ranges = (pickOut ? [[24, 50], [40, 90], [60, 140], [90, 200], [130, 280]] : [[12, 40], [30, 80], [50, 140], [80, 220], [120, 300]])[Math.min(i, 4)];
   let count = Math.round(ranges[0] + rand() * (ranges[1] - ranges[0]));
-  let kind = KINDS[Math.floor(rand() * KINDS.length)], jar = JAR_TYPES[Math.floor(rand() * JAR_TYPES.length)];
-  if (DEBUG) { const q = new URLSearchParams(location.search); if (ITEMS[q.get('kind')]) kind = q.get('kind'); if (JARS[q.get('jar')]) jar = q.get('jar'); }
+  const pool = pickOut ? PICK_KINDS : KINDS;
+  let kind = pool[Math.floor(rand() * pool.length)], jar = JAR_TYPES[Math.floor(rand() * JAR_TYPES.length)];
+  if (DEBUG) { const q = new URLSearchParams(location.search); if (ITEMS[q.get('kind')] && (!pickOut || PICK[q.get('kind')])) kind = q.get('kind'); if (JARS[q.get('jar')]) jar = q.get('jar'); }
   // big things in a small container: keep the pile around the rim instead of a mountain (or a capped stream)
   const cap = capacity(jar, kind), r2 = rand();
   if (count > cap * 0.9) count = Math.round(cap * (0.55 + 0.35 * r2));
   count = Math.max(5, Math.min(MAX_BODIES, count));
   const max = fill ? Math.min(320, Math.max(count + 30, Math.ceil(cap * 1.15))) : count;
-  return { rand, count, max, kind, jar, accent: ACCENTS[i % ACCENTS.length], timed: true, fill };
+  let pick = null;
+  if (pickOut) {   // one colour to count, the rest of the set as decoys; a quarter to a half of the jar is the target
+    const set = PICK[kind], t = Math.floor(rand() * set.length);
+    pick = { hex: set[t][0], name: set[t][1], others: set.filter((_, k) => k !== t).map(c => c[0]), p: set.length === 2 ? 0.25 + rand() * 0.25 : 0.2 + rand() * 0.2 };
+    count = Math.max(20, count);
+  }
+  return { rand, count, max, kind, jar, accent: ACCENTS[i % ACCENTS.length], timed: true, fill, pick };
 }
+const swatch = c => `<i class="sw" style="background:${c.hex}"></i>`;
+const askFor = () => (spec.pick ? `${spec.pick.name} ${ITEMS[spec.kind].name}` : ITEMS[spec.kind].name);
 const score = (g, a) => (g > 0 && a > 0 ? Math.round(100 * Math.exp(-4 * Math.abs(Math.log(g / a)))) : 0);
 const react = s => (s >= 95 ? 'Bang on!' : s >= 80 ? 'So close.' : s >= 55 ? 'Not bad.' : s >= 25 ? 'Ballpark-ish.' : 'Way off!');
 const grade = pts => (pts >= 90 ? 'g4' : pts >= 70 ? 'g3' : pts >= 40 ? 'g2' : 'g1');
@@ -409,10 +430,10 @@ function setMode(m) {
   nextRound();
 }
 function nextRound() {
-  const n = mode === 'daily' ? 5 : mode === 'fill' ? 5 : 0;
+  const n = mode === 'daily' || mode === 'fill' || mode === 'pick' ? 5 : 0;
   drawDots(n);
   const rand = mode === 'daily' ? BP.rng(`jarful:${today}:${round}:${BP.deviceSeed()}`) : Math.random;
-  const cfg = cfgFor(rand, mode === 'practice' || mode === 'overunder' ? Math.floor(Math.random() * 5) : round, mode === 'fill');
+  const cfg = cfgFor(rand, mode === 'practice' || mode === 'overunder' ? Math.floor(Math.random() * 5) : round, mode === 'fill', mode === 'pick');
   if (mode === 'fill') { cfg.target = cfg.count; cfg.count = 0; }
   newJar(cfg);
   if (mode === 'fill') { phase = 'pour'; renderControls(); }
@@ -435,7 +456,7 @@ function renderControls(state) {
   const c = $('#controls'), ask = $('#ask'), hint = $('#hint');
   $('#timer').textContent = mode === 'fill' ? '' : ':15';
   $('#timer').classList.remove('low');
-  if (state === 'dropping') { ask.textContent = `HOW MANY ${ITEMS[spec.kind].name.toUpperCase()}?`; c.innerHTML = `<div class="stepper"><button disabled>−</button><input id="g" disabled placeholder="…"><button disabled>+</button></div><button class="submit" disabled>DROPPING…</button>`; hint.textContent = `watch the ${ITEMS[spec.kind].name} fall into the ${JARS[spec.jar].name}`; return; }
+  if (state === 'dropping') { ask.innerHTML = `HOW MANY ${spec.pick ? swatch(spec.pick) : ''}${askFor().toUpperCase()}?`; c.innerHTML = `<div class="stepper"><button disabled>−</button><input id="g" disabled placeholder="…"><button disabled>+</button></div><button class="submit" disabled>DROPPING…</button>`; hint.textContent = spec.pick ? `count only the ${spec.pick.name} ones` : `watch the ${ITEMS[spec.kind].name} fall into the ${JARS[spec.jar].name}`; return; }
   if (mode === 'overunder') {
     ask.textContent = `MORE OR FEWER THAN ${spec.line}?`;
     c.innerHTML = `<div class="target">${spec.line}</div><div class="pair"><button id="under">FEWER ${ICON.down}</button><button id="over" class="solid">MORE ${ICON.up}</button></div>`;
@@ -452,14 +473,14 @@ function renderControls(state) {
     hint.textContent = 'hold the button (or Space), release, then submit';
     return;
   }
-  ask.textContent = `HOW MANY ${ITEMS[spec.kind].name.toUpperCase()}?`;
+  ask.innerHTML = `HOW MANY ${spec.pick ? swatch(spec.pick) : ''}${askFor().toUpperCase()}?`;
   c.innerHTML = `<div class="stepper"><button id="minus">−</button><input id="g" inputmode="numeric" autocomplete="off" aria-label="Your guess"><button id="plus">+</button></div><button id="sub" class="submit">SUBMIT</button>`;
   const g = $('#g');
   const bump = d => { g.value = Math.max(0, (parseInt(g.value) || 0) + d); };
   $('#minus').onclick = () => bump(-1); $('#plus').onclick = () => bump(1);
   g.addEventListener('keydown', e => { if (e.key === 'Enter') submitGuess(); if (e.key === 'ArrowUp') { bump(1); e.preventDefault(); } if (e.key === 'ArrowDown') { bump(-1); e.preventDefault(); } });
   $('#sub').onclick = () => submitGuess();
-  hint.textContent = 'enter to submit · arrow keys adjust';
+  hint.textContent = spec.pick ? `only the ${spec.pick.name} ones · enter to submit` : 'enter to submit · arrow keys adjust';
   g.focus({ preventScroll: true });
 }
 addEventListener('pointerup', () => setPouring(false));
@@ -480,14 +501,14 @@ function submitGuess(fillTarget) {
 function scoreRound(guess) {
   phase = 'counting';
   countUp(() => {
-    const actual = spec.count, isFill = mode === 'fill';
+    const actual = spec.pick ? spec.answer : spec.count, isFill = mode === 'fill';
     const pts = isFill ? score(actual, spec.target) : score(guess, actual);
     results.push({ guess, actual, pts });
     chime(pts);
-    const n = mode === 'daily' || isFill ? 5 : 0;
+    const n = mode === 'daily' || isFill || mode === 'pick' ? 5 : 0;
     const last = n && results.length >= n;
     showOverlay(`<div><div class="k">${isFill ? 'YOU POURED' : 'THERE WERE'}</div><div class="big">${actual}</div>
-      <div class="sub">${ITEMS[spec.kind].name} · ${isFill ? `target ${spec.target}` : `you said ${guess || '—'}`} · ${react(pts)}</div><div class="pts">+${pts} pts</div>
+      <div class="sub">${spec.pick ? `${askFor()} (of ${spec.count})` : ITEMS[spec.kind].name} · ${isFill ? `target ${spec.target}` : `you said ${guess || '—'}`} · ${react(pts)}</div><div class="pts">+${pts} pts</div>
       <button class="go" id="next">${last ? 'SEE TOTAL' : `NEXT JAR ${ICON.next}`}</button></div>`);
     $('#next').onclick = () => { round++; if (last) finish(); else nextRound(); };
     $('#next').focus();
@@ -509,18 +530,21 @@ function overUnder(more) {
 }
 // Counts the items actually drawn (mesh.count === spec.count, both taken from the frozen pile), lighting each one up.
 function countUp(done) {
-  const total = Math.min(spec.count, mesh.count), start = performance.now(), dur = reduce ? 300 : 2200;
+  const drawn = Math.min(spec.count, mesh.count);
+  const idx = spec.pick ? [...Array(drawn).keys()].filter(i => flags[i]) : [...Array(drawn).keys()];
+  const total = idx.length, start = performance.now(), dur = reduce ? 300 : 2200;
   showOverlay(`<div><div class="k">COUNTING</div><div class="big" id="cnt">0</div></div>`);
-  const hi = new THREE.Color(ITEMS[spec.kind].light ? spec.accent : '#ffffff');   // white things light up in the accent
+  const pale = spec.pick ? new THREE.Color(spec.pick.hex).getHSL({}).l > 0.6 : ITEMS[spec.kind].light;
+  const hi = new THREE.Color(pale ? spec.accent : '#ffffff');   // white things light up in the accent
   let shownN = 0, ended = false;
   const step = () => {
     if (ended) return;
     const k = Math.min(1, (performance.now() - start) / dur), n = Math.round(total * k);
-    for (let i = shownN; i < n; i++) mesh.setColorAt(i, hi);
+    for (let i = shownN; i < n; i++) mesh.setColorAt(idx[i], hi);
     if (n > shownN) { mesh.instanceColor.needsUpdate = true; if (n % Math.max(1, Math.round(total / 25)) === 0) tick(1400); }
     shownN = n; const el = $('#cnt'); if (el) el.textContent = n;
     if (k < 1) { const tok = ++step.tok, go = () => { if (tok === step.tok) step(); }; requestAnimationFrame(go); setTimeout(go, 250); }   // timeout keeps it moving if rAF is paused
-    else { ended = true; for (let i = 0; i < total; i++) mesh.setColorAt(i, palette[i]); mesh.instanceColor.needsUpdate = true; setTimeout(done, 350); }
+    else { ended = true; for (let i = 0; i < drawn; i++) mesh.setColorAt(i, palette[i]); mesh.instanceColor.needsUpdate = true; setTimeout(done, 350); }
   };
   step.tok = 0; step();
 }
@@ -534,11 +558,14 @@ function finish() {
     if (first) { store.set('daily', { date: today, total, results }); BP.report('jarful', { score: total, max: 500, label: `${total}/500` }); }
     if (total > store.get('best', 0)) store.set('best', total);
   }
+  const label = mode === 'daily' ? `DAILY No. ${dayNo}` : mode === 'pick' ? 'PICK OUT' : 'FILL TO';
+  let bestNote = '';
+  if (mode === 'pick') { const b = store.get('bestPick', 0); if (total > b) store.set('bestPick', total); bestNote = total > b && b ? ' · new best' : ` · best ${Math.max(b, total)}`; }
   $('#lineFill').style.width = '100%';
-  showOverlay(`<div><div class="k">${mode === 'daily' ? `DAILY No. ${dayNo}` : 'FILL TO'} · TOTAL</div><div class="big">${total}</div><div class="sub">/ 500 ${squares(results)}</div>
+  showOverlay(`<div><div class="k">${label} · TOTAL</div><div class="big">${total}</div><div class="sub">/ 500${bestNote} ${squares(results)}</div>
     <table>${results.map((r, i) => `<tr><td>Jar ${i + 1}</td><td>${mode === 'fill' ? `${r.actual} / ${r.guess}` : `${r.guess} vs ${r.actual}`}</td><td>${r.pts}</td></tr>`).join('')}</table>
     <button class="go" id="share">COPY RESULT</button> <button class="go" id="again" style="background:#2a2a38;color:#fff">PRACTICE</button></div>`);
-  $('#share').onclick = () => navigator.clipboard?.writeText(`Jarful ${mode === 'daily' ? 'No. ' + dayNo : 'Fill To'}: ${total}/500\nJars: ${pts}`).then(() => { $('#share').textContent = 'COPIED'; });
+  $('#share').onclick = () => navigator.clipboard?.writeText(`Jarful ${mode === 'daily' ? 'No. ' + dayNo : mode === 'pick' ? 'Pick Out' : 'Fill To'}: ${total}/500\nJars: ${pts}`).then(() => { $('#share').textContent = 'COPIED'; });
   $('#again').onclick = () => setMode('practice');
 }
 function showDailySummary() {
