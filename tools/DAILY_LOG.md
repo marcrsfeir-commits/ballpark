@@ -216,3 +216,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - To Scale: on phones the resize-handle arrow can sit next to the zoom buttons when the target is tall; maybe move the zoom stack left or hide the arrow there.
+
+## 2026-12-11 (Fri) — JARFUL: new "Pick Out" mode (mixed-colour jars)
+- Picks up the 12-05 "mixed jar" idea. New mode button **Pick Out** (between Fill To and Practice): the jar is filled with one kind in clearly different colours, and the question is "HOW MANY [dot] RED GUMBALLS?" (colour dot + name). 5 jars a run, sizes grow per jar (24–50 up to 130–280 items, 20–40% of them the target colour; 25–50% for 2-colour sets), scored /500 like Fill To, best saved as `ballpark.jarful.bestPick`, share text "Jarful Pick Out: N/500".
+- `catalog.js` PICK: named colour sets for 12 kinds (no near-identical shades in a set, e.g. no red + orange gumballs). Acorns, candy corn and dominoes are left out (one colour family).
+- Answer comes from the slots actually drawn: exactly T slots are flagged as the target colour and shuffled, then at freeze `answer = flags in the first n drawn`. The count-up lights only the target items (pale targets light in the accent colour).
+- Daily, Over/Under, Fill To and Practice are untouched: same rng call order, so today's Daily jars did not change.
+- Verified (puppeteer, SW bypassed): all 12 pickable kinds → answer = target slots drawn, count = in jar, 0 removed; full 5-jar runs at 1280×860 and 375×812 (4 exact + 1 deliberately off → 420/500, results card, bestPick saved), Practice after Pick Out back to normal question; 0 console errors, no horizontal scroll; hub UPDATED pill shows the note at both widths. Screenshots looked right (5 mode pills fit on one row at 375).
+- Version: 145355d.
+
+### Ideas
+- Jarful: a "Pick Out" daily round (would need a new seed key so existing dailies don't shift); more containers (wine glass bowl, square vase).
