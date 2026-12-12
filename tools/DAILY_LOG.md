@@ -227,3 +227,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - Jarful: a "Pick Out" daily round (would need a new seed key so existing dailies don't shift); more containers (wine glass bowl, square vase).
+
+## 2026-12-12 (Sat) — KRILLDIVE: new Harry Potter pack (46 → 47 packs)
+- `krilldive/data/packs/potter` (source of truth), synced into the hub. 21 prompts / 1,176 answers: Gryffindors, Slytherins, Hufflepuffs+Ravenclaws, Hogwarts staff (incl. Hogwarts Legacy profs), places in Hogwarts, Quidditch (positions, balls, moves, the 10 fouls, brooms, teams), food and sweets, creatures, potions + magical plants, magical objects, places outside Hogwarts, Order/DA, Death Eaters, ghosts/portraits/statues, film actors, Fantastic Beasts characters, Ministry workers, named pets/elves/goblins/giants/centaurs, in-world books and papers, subjects/grades/clubs, and books/films/play/games. Krillions include Romilda Vane, Phineas Nigellus, Penelope Clearwater, Kettleburn, Trophy Room, Woollongong Shimmy, Toothflossing Stringmints, Crumple-Horned Snorkack, Put-Outer, Nurmengard, Sturgis Podmore, Walden Macnair, Boris the Bewildered, Verne Troyer, Gnarlak, Bob Ogden, Hokey, Sonnets of a Sorcerer, Frog Choir.
+- Avoided the existing books "spell from Harry Potter" and movies "character from Harry Potter" prompts. Cut every answer I wasn't sure of on a review pass (house placements only known from Rowling's unpublished class list, film-only Ravenclaw players, etc.).
+- Emblem: pixel purple wizard hat with gold band, stars and a sparking wand, in `js/sprites.js` packArt('potter'). UPDATED note: "New: Harry Potter pack (21 prompts)". Hub copy matched source before syncing.
+- Verified: `node tools/validate.js data/packs/potter` → 0 errors, 4 warnings (prompts 02/13/14/21 have 32–39 answers, small closed sets). dupes.mjs only flags "Harry Potter" word overlap with books-03 / movies-08 (different categories). Real engine `matchAnswer` on ~230 typical inputs (ron, cho, snape, voldemort, liquid luck, deluminator, sorcerers stone, dada, owls, witherwings, pig, platform 9 3/4...) resolve correctly after adding Ron/Cho aliases; off-topic inputs (pikachu, lightsaber, pizza, eddie redmayne for the HP films) are rejected. Puppeteer (SW bypassed) 1280×860 + 375×812: pack card + emblem render, CH 1 played 4 prompts (Romilda Vane → krillion +100, draco → plankton, Penelope Clearwater → krillion, snape → read as Severus Snape), 0 console errors, no horizontal scroll; hub shows the UPDATED note at both widths, 0 errors. Screenshots looked right.
+- Version: 1de4cf0.
+
+### Ideas
+- KRILLDIVE: on phones the faint background zone label ("THE MIDNIGHT ZONE") can drift behind a long quip on the result card; fade labels under the card.
+- KRILLDIVE: more fan packs (Marvel, Lego, Zelda); the Potter pack could gain a Hogwarts-passwords prompt once checked against the books.
