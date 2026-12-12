@@ -654,6 +654,18 @@ export function packArt(id) {
         for (const [x, y] of [[4, 5], [9, 2], [25, 19], [21, 24], [3, 13], [28, 11], [16, 6]]) px(g, x, y, '#cfd8ff');
         break;
       }
+      case 'potter': { // pointed wizard hat with a gold band, stars and a wand spark
+        g.fillStyle = '#4b2a7a'; poly(g, [8, 20, 13, 9, 15, 4, 19, 2, 23, 3, 18, 5, 17, 10, 20, 20]);
+        g.fillStyle = '#4b2a7a'; ell(g, 14, 21, 12, 3);
+        snap(g, w, h); shade(g, w, h, '#8a63c4', '#2a1547');
+        g.fillStyle = '#d3a625'; poly(g, [9, 17, 19, 17, 19.6, 19, 8.6, 19]);
+        snap(g, w, h);
+        px(g, 14, 18, '#fff2b0'); px(g, 15, 12, '#ffe066'); px(g, 13, 14, '#ffe066'); px(g, 17, 8, '#ffe066');
+        pline(g, 22, 24, 28, 15, '#7a4a22'); pline(g, 23, 24, 29, 15, '#5a3416');
+        for (const [x, y] of [[28, 13], [27, 12], [29, 12], [28, 11], [26, 14]]) px(g, x, y, '#fff2b0');
+        for (const [x, y] of [[4, 4], [8, 1], [25, 8], [3, 12], [27, 2]]) px(g, x, y, '#ffe066');
+        break;
+      }
       default: {
         const k = krill('krill', 0);
         g.drawImage(k, 0, 2);
