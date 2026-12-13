@@ -145,6 +145,18 @@ const GAMES = [
       <circle cx="84" cy="32" r="8" fill="#3a414b"/><path d="M78 27 A6 6 0 0 1 90 27" stroke="#2b3038" stroke-width="2.6" fill="none"/></g>
       <path d="M62 2 V12" stroke="#cfe7f0" stroke-width="1.6"/><circle cx="62" cy="19" r="7" fill="#5b21b6"/><path d="M62 28 V36" stroke="#ff8a5c" stroke-width="1.4" stroke-dasharray="2 2"/></svg>`,
   },
+  {
+    id: 'bankshot', name: 'BANKSHOT', path: 'games/bankshot/', insp: 'original mini golf',
+    blurb: 'One putt per hole. Bank it off the rails, bounce off bumpers, slide across ice. Sink it or stop close. Five holes a day.',
+    bg: 'linear-gradient(165deg,#1d4a3a 0%,#0f2620 65%,#08140f 100%)', accent: '#ffd23f', onAccent: '#2a2002', glow: 'rgba(255,210,63,.28)',
+    art: `<svg viewBox="0 0 110 80" aria-hidden="true"><rect x="4" y="6" width="102" height="70" rx="7" fill="#c98a4b"/><rect x="10" y="12" width="90" height="58" rx="2" fill="#2f8f5b"/>
+      <rect x="10" y="20" width="90" height="7" fill="rgba(255,255,255,.06)"/><rect x="10" y="41" width="90" height="7" fill="rgba(255,255,255,.06)"/><rect x="10" y="62" width="90" height="7" fill="rgba(255,255,255,.06)"/>
+      <circle cx="30" cy="30" r="9" fill="#e6cf92"/><line x1="54" y1="12" x2="54" y2="48" stroke="#8a5a2b" stroke-width="6" stroke-linecap="round"/><line x1="54" y1="12" x2="54" y2="48" stroke="#d9a066" stroke-width="3.4" stroke-linecap="round"/>
+      <circle cx="80" cy="54" r="5.5" fill="#e23c4f"/><circle cx="80" cy="54" r="3" fill="#fff"/>
+      <polyline points="22,62 46,58 96,36 82,24" fill="none" stroke="#fff" stroke-width="1.8" stroke-dasharray="1 4" stroke-linecap="round" opacity=".85"/>
+      <circle cx="82" cy="24" r="4.6" fill="#08130f"/><line x1="82" y1="24" x2="82" y2="2" stroke="#eee" stroke-width="1.8"/><path d="M82 2 L95 6.5 L82 11 Z" fill="#ffd23f"/>
+      <circle cx="22" cy="62" r="4" fill="#fff"/></svg>`,
+  },
 ];
 
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

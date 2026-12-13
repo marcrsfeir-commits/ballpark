@@ -27,6 +27,12 @@ const files = [];
     else if (!SKIP_FILES.has(e.name) && !e.name.endsWith('.log')) files.push(path.relative(root, p).split(path.sep).join('/'));
   }
 })(root);
+// never ship files git ignores (.gitignore or .git/info/exclude, e.g. an unreleased game folder)
+try {
+  const ignored = new Set(execSync('git check-ignore --stdin', { cwd: root, input: files.join('\n'), encoding: 'utf8', maxBuffer: 64 << 20 })
+    .split(/\r?\n/).filter(Boolean));
+  for (let i = files.length - 1; i >= 0; i--) if (ignored.has(files[i])) files.splice(i, 1);
+} catch { /* exit 1 = nothing ignored, or no git */ }
 files.sort();
 
 const hash = crypto.createHash('sha1');
