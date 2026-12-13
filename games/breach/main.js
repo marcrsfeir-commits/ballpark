@@ -686,7 +686,7 @@ function syncSpeed() {
   const r = v / a.v, notes = [];
   notes.push(custom ? `${r >= 100 ? Math.round(r).toLocaleString('en-US') : +r.toPrecision(r < 10 ? 2 : 3)} times its real speed of ${fmtV(a.v)}.` : `Its real ${a.fixed ? 'impact' : 'muzzle'} speed. Type any speed, or drag.`);
   const hf = a.heat ? 0 : Phys.hvFrac(v);
-  if (hf > 0) notes.push(`It carries the energy of ${Phys.tnt(0.5 * a.g / 1000 * v * v / Phys.TNT_J)} of TNT (anything faster than 2.9 km/s carries more than its own weight). ${hf > 0.99 ? 'Everything' : `About ${Math.max(1, Math.round(hf * 100))}%`} of what it loses in a hit comes out as a blast${v > Phys.HV_PLASMA ? ', and the round turns to plasma doing it' : ''}.`);
+  if (hf > 0) notes.push(`It carries the energy of ${Phys.tnt(0.5 * a.g / 1000 * v * v / Phys.TNT_J)} of TNT (anything faster than 2.9 km/s carries more than its own weight). ${hf > 0.99 ? 'Everything it loses' : `About ${Math.max(1, Math.round(hf * 100))}% of what it loses`} in a hit comes out as a blast${v > Phys.HV_PLASMA ? ', and the round turns to plasma doing it' : ''}.`);
   if (v >= V_MAX) notes.push('That is the top of the dial: a googol (1e100) m/s.');
   if (v >= LIGHT) notes.push('Faster than light is impossible: treat this as fiction, the physics here ignores relativity.');
   else if (v >= 0.1 * LIGHT) notes.push('At this speed relativity would matter, and the physics here ignores it.');
