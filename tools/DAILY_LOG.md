@@ -238,3 +238,16 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - KRILLDIVE: on phones the faint background zone label ("THE MIDNIGHT ZONE") can drift behind a long quip on the result card; fade labels under the card.
 - KRILLDIVE: more fan packs (Marvel, Lego, Zelda); the Potter pack could gain a Hogwarts-passwords prompt once checked against the books.
+
+## 2026-12-13 (Sun) — NEW GAME: BANKSHOT (20 games)
+- `games/bankshot/` (index.html, style.css, course.js, game.js). Original one-putt mini golf: drag on the green to aim (the dashed line runs to the first thing the ball would touch, the bounce isn't shown), set power on the slider, Putt. Rails, wooden walls, pegs, red bumpers (kick), sand (slow), ice (slick), a gentle break into the cup. Sink it = 100, otherwise 90·(1 − d/5)^1.5 (0 at 5 m), /500. Daily = 5 date-seeded holes (tiers 1–5; 15 templates: Opener, Twin Pegs, Ice Rink / Shelf, Block, Fence / Pinball, Bunker, Glacier, Island / Hairpin, Gate, Fortress / Zigzag, Switchback; mirrored + jittered). Practice = endless with Try again. Course turns sideways on wide screens (rotated view transform). Tap/Space speeds up the roll.
+- Physics in course.js is fixed-step (240 Hz) and deterministic; the whole putt is simulated at once, then played back, so the save stores only angle + power and the results card re-simulates the paths for its mini maps. Keys `ballpark.bankshot.daily/stats/practice/muted`; hooks `window.__bank` (state, setAim, shoot, startHole, solve).
+- `tools/bankshot-check.mjs` brute-forces every template (angle × power grid) to prove a hole-in-one exists; all 15 templates × 8 seeds pass (Zigzag gaps were widened after 3 seeds had only one narrow line). All 70 real daily holes for 13–26 Dec checked sinkable.
+- **build-sw.mjs fix:** it walked the disk, so it precached the unreleased, git-excluded `games/breach` (and listed it in version.json). It now drops anything `git check-ignore` reports. BREACH is still not wired, committed or pushed.
+- Hub: card + drawn mini-golf icon, "twenty" games, 0 / 20, meta description.
+- Verified (puppeteer, SW bypassed, 1280×860 + 375×812): full daily with real mouse aim + slider click (hole 1 sunk), solved holes 2/3/5 sunk, keyboard arrows + Enter on hole 4 (6.3 m, 0), results 400/500, share text copied, hub card shows "TODAY · 400/500" + SCORECARD row, reload shows "See today's result"; phone practice with touch aim/power, Try again, New hole, phone daily results; 0 console errors, 0 horizontal scroll everywhere; 6x CPU throttle: a long ice putt simulates in 26 ms. Screenshots looked right after fixes (score pop was unreadable over the green, now on a dark pill that fades after 2 s; trail got a dark outline for ice).
+- Version: 9c39412.
+
+### Ideas
+- BANKSHOT: more templates (windmill-style moving gate would need time in the sim; a one-way ramp; a water hazard that resets to the tee for 0); tier 4/5 windows are narrow (~0.03–0.1 % of shots), so watch whether the daily feels too hard. Adding templates changes future dailies, so add a cutover day like To Scale.
+- BREACH hub-patch.cjs bumps nineteen → twenty: now has to go twenty → twenty-one by hand.
