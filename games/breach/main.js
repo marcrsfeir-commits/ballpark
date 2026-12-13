@@ -316,9 +316,11 @@ const st = {
   mode: 'sandbox', src: 'bench', preset: null, map: null, world: null, rawIdx: null, edits: {},
   bench: normBench(store.get('bench', { plates: STACKS[0].plates })),
   ammo: null, range: 10, aim: [0, 0, 0], aimZ: 0, res: null, play: null, lastRes: null,
-  vSet: null, muted: !!store.get('muted', false), cut: { bench: !!store.get('cutB', false), preset: store.get('cutP', true) !== false }, slow: !!store.get('slow', false), daily: null,
+  vSet: null, muted: !!store.get('muted', false), cut: { bench: !!store.get('cutB', false), preset: store.get('cutP', true) !== false }, daily: null,
 };
 const stats = Object.assign({ shots: 0, breached: [], held: [] }, store.get('stats', {}));
+const TC = st.tc = { auto: store.get('tAuto', true) !== false, F: clamp(+store.get('tF', 1e4) || 1e4, 1, 1e12), paused: false };
+const clk = { t0: null, t: 0 }; // the clock on the time bar: seconds of real time, counted from the first impact
 
 // the round as fired: its real stats, or the same round at the speed the player typed
 let prepMemo = null;
@@ -754,7 +756,9 @@ function turn(d) { st.aim[2] = ((st.aim[2] + d + 540) % 360) - 180; aimMoved(); 
 function curShot() { return st.play ? st.play.res.shot : Infinity; }
 function progFn(tNow) {
   const cs = curShot();
-  return (it, chan) => it.shot < cs ? 1 : it.shot > cs ? 0 : chan ? clamp((tNow - it.t0) / Math.max(it.t1 - it.t0, 1e-12), 0, 1) : (it.t <= tNow ? 1 : 0);
+  const f = (it, chan) => it.shot < cs ? 1 : it.shot > cs ? 0 : chan ? clamp((tNow - it.t0) / Math.max(it.t1 - it.t0, 1e-12), 0, 1) : ((it.tv != null ? it.tv : it.t) <= tNow ? 1 : 0);
+  f.shot = cs;
+  return f;
 }
 function capVisFn(tNow) {
   const pr = progFn(tNow), z = st.aimZ;
@@ -861,6 +865,21 @@ function simTime(tl, T) {
   const k = lo;
   if (T < B[k] || k + 1 >= n) return ts[k];
   return rate[k] > 0 ? Math.min(ts[k + 1], ts[k] + (T - B[k]) / rate[k]) : ts[k + 1];
+}
+// display time for a sim time (inverse of simTime, landing after any hold at that moment)
+function invTime(tl, t) {
+  const { ts, rate, A, B } = tl, n = ts.length;
+  if (!(t > ts[0])) return 0;
+  if (t >= ts[n - 1]) return A[n - 1];
+  const k = Math.max(0, lowerBound(ts, t) - 1);
+  return Math.min(A[k + 1], B[k] + (t - ts[k]) * rate[k]);
+}
+// how many times slower than real time the auto pace runs at display time T (null while held on a moment)
+function autoFactor(tl, T) {
+  const { rate, A, B } = tl, n = rate.length;
+  let lo = 0, hi = n - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (A[m] <= T) lo = m; else hi = m - 1; }
+  return T < B[lo] || !(rate[lo] > 0) ? null : rate[lo];
 }
 function trackAt(tr, t) {
   const p = tr.pts;
@@ -977,25 +996,43 @@ function startPlay(res, onDone) {
   }
   // pieces cut off from the ground fall, or get thrown by the blast
   for (const f of after.falls || []) extra.push({ t: f.t * (1 + 1e-9) + 1e-12, type: 'fall', f });
+  // a hypervelocity round turns into plasma from the instant it touches: the physics sets its blast off where it ends
+  // up (often a few cm in, a few hundred picoseconds later), but on screen the fireball and the vaporised hole start
+  // forming at first contact. Within the fireball's own forming time (ms to s) that shift does not show, except at
+  // extreme slow motion, where it would leave the round sitting in the wall with nothing happening.
+  const shown = new Map();
+  for (const e of res.events) {
+    if (e.type !== 'boom' || !e.hot || !(e.W > 0)) continue;
+    let imp = null;
+    for (const f of res.events) if (f.type === 'impact' && f.t <= e.t && (!imp || f.t > imp.t) && (f.role === 'main' || f.role === 'jet')) imp = f;
+    const tfE = 1.48e-3 * Math.cbrt(e.W);
+    if (!imp || e.t - imp.t > tfE * 0.02 || e.t - imp.t <= 0) continue;
+    shown.set(e, Object.assign({}, e, { t: imp.t, x: imp.x + (e.x - imp.x) * 0.35, y: imp.y + (e.y - imp.y) * 0.35 }));
+    for (const p of W.parts) for (const h of p.holes) if (h.shot === res.shot && h.kind === 'vapor' && h.t === e.t) h.tv = imp.t;
+  }
   const crum = [];
-  for (const p of W.parts) for (const h of p.holes) if (h.shot === res.shot) crum.push({ t: h.t, type: 'crumble', part: p, hole: h });
+  for (const p of W.parts) for (const h of p.holes) if (h.shot === res.shot) crum.push({ t: h.tv != null ? h.tv : h.t, type: 'crumble', part: p, hole: h });
   if (V.planCrumble) V.planCrumble(crum);
   for (const c of crum) extra.push(c);
-  const evs = res.events.concat(extra).sort((a, b) => a.t - b.t);
+  const evs = res.events.map(e => shown.get(e) || e).concat(extra).sort((a, b) => a.t - b.t);
   const hit = res.events.find(e => e.type === 'impact' && (e.role === 'main' || e.role === 'jet'));
   const pathTracks = res.tracks.filter(t => (t.role === 'main' || t.role === 'jet' || t.role === 'pellet') && t.pts.length > 1);
   // where the camera should stop chasing: the lead track's last contact with the target
   const lead = res.tracks.find(t => t.role === 'jet') || res.tracks.find(t => t.role === 'main');
   let hold = null;
   if (lead && lead.layers.length) { const L = lead.layers[lead.layers.length - 1]; hold = L.end === 'exit' && L.x1 != null ? { t: L.t1, x: L.x1, y: L.y1 } : null; }
-  st.play = { res, tl, T: 0, ev: evs, ei: 0, onDone, hit, hold, pathIdx: new Map(pathTracks.map((t, i) => [t.id, i])), cine: !reduce, trail: new Map() };
+  const firstHit = hit || res.events.find(e => e.type === 'impact') || res.events[0];
+  st.play = { res, tl, T: 0, t: tl.ts[0], tEnd: tl.ts[tl.ts.length - 1], tHit: firstHit ? firstHit.t : tl.ts[0], tailW: 0, ev: evs, ei: 0, onDone, hit, hold, pathIdx: new Map(pathTracks.map((t, i) => [t.id, i])), cine: !reduce, trail: new Map() };
+  clk.t0 = st.play.tHit; clk.t = st.play.t; TC.paused = false;
   V.setPaths(pathTracks.map(tr => tr.pts.map((p, i) => [p.x, p.y, zAtIdx(tr, i)])));
   V.resetFollow(); V.setAim(null); V.damageReset(); V.setLive(true);
+  const before = {}; for (const g of res.after ? res.after.groups : []) if (g.inj) before[g.i] = g.inj.before;
+  V.peopleStart(res.shot, before);
   $('pop').hidden = true; $('stageTip').classList.add('gone');
   sndShot(AMMO_BY[res.ammo.id] || st.ammo);
   setButtons(); kick();
 }
-function skipPlay() { if (!st.play) return; st.play.T = st.play.tl.total + st.play.tl.tail; kick(); }
+function skipPlay() { const p = st.play; if (!p) return; p.T = p.tl.total + p.tl.tail; p.t = p.tEnd; p.tailW = 99; TC.paused = false; kick(); }
 function trackById(res, id) { return res.tracks.find(t => t.id === id); }
 const FXK = {
   metal: { col: '#6c737c', sparks: true, speed: 0.55, size: 0.0028 }, era: { col: '#5f6b33', sparks: true, speed: 0.7, size: 0.005 },
@@ -1030,6 +1067,7 @@ function handleEvent(e, res) {
     case 'impact':
       if (!major && Math.random() < 0.6) break;
       if (kind) fxHit(kind, mat, e.x, e.y, z, -dx, -dy, E, major ? 1 : 0.3, false);
+      if (major && kind && e.v > 2500 && kind !== 'fluid' && kind !== 'soft' && kind !== 'fabric' && kind !== 'paper') V.ejecta(e.x, e.y, z, -dx, -dy, e.v, E, (mat && mat.color) || FXK[kind].col);
       if (major) sndImpact(kind, E);
       if (e.role === 'main' && E > 2e5 && !reduce) V.shake(Math.min(0.8, Math.log10(E / 2e5) * 0.2 + 0.1));
       break;
@@ -1055,6 +1093,13 @@ function handleEvent(e, res) {
     case 'melt': V.rigMelt(e.grp); break;
     case 'fall': V.fall(e.f); break;
     case 'fire': V.rigFire(e.grp, e.kg); sndFire(); break;
+    case 'wound': V.wound(e.grp, e.zone, e.lvl, e.x, e.y, z, res.shot); break;
+    case 'hurt': {
+      const mt = res.tracks.find(t => t.role === 'jet') || res.tracks.find(t => t.role === 'main');
+      const dir = mt && mt.pts.length > 1 ? Math.sign(mt.pts[mt.pts.length - 1].x - mt.pts[0].x) || 1 : 1;
+      V.hurt(e.grp, e.lvl, e.zl, dir);
+      break;
+    }
     case 'cook': sndBoom(2); break;
     case 'heat': V.puff(e.x, e.y, z, '#ffffff', V.S * 0.06, { fire: true, max: 0.35, op: 1, rise: 0 }); V.spark(e.x, e.y, z, dx, dy, 18, 0.5); sndBoom(0.5); break;
     case 'shatter': case 'breakup': V.spark(e.x, e.y, z, dx, dy, 20, 0.9); break;
@@ -1067,17 +1112,33 @@ function kick() { if (!raf && V) raf = requestAnimationFrame(frame); }
 function frame(now) {
   raf = 0;
   const dt = lastNow ? clamp((now - lastNow) / 1000, 0, 0.05) : 1 / 60; lastNow = now;
-  const p = st.play;
+  const p = st.play, dS = TC.paused ? 0 : dt;
   if (p) {
-    p.T += dt / (st.slow ? 2.6 : 1);
-    const t = simTime(p.tl, Math.min(p.T, p.tl.total));
-    p.t = t;
+    let t, done;
+    if (TC.auto) {
+      p.T += dS;
+      t = simTime(p.tl, Math.min(p.T, p.tl.total));
+      const f = autoFactor(p.tl, Math.min(p.T, p.tl.total)); if (f) p.feff = f;
+      done = p.T >= p.tl.total + p.tl.tail;
+    } else {
+      // one clock, F times slower than real time; the run-up to the first impact goes at the auto pace until it is
+      // close enough to watch at this speed (else a bullet at 1e9 x slower would take years to arrive)
+      t = p.t + dS / TC.F;
+      const lead = p.tHit - 1.2 / TC.F;
+      if (p.t < lead) t = Math.min(lead, Math.max(t, simTime(p.tl, Math.min(p.T + dS, p.tl.total))));
+      if (t >= p.tEnd) p.tailW += dS;
+      done = p.tailW >= 0.6;
+      p.feff = TC.F;
+    }
+    p.t = t; p.T = TC.auto ? p.T : invTime(p.tl, t);
+    clk.t = t;
     while (p.ei < p.ev.length && p.ev[p.ei].t <= t) handleEvent(p.ev[p.ei++], p.res);
     drawShot(p, t, dt);
-    if (p.T >= p.tl.total + p.tl.tail) endPlay();
-  }
-  const busy = V.frame(dt);
-  if (st.play || busy) kick(); else lastNow = 0;
+    if (done) endPlay();
+  } else if (clk.t0 != null && dS > 0) clk.t += TC.auto ? dS * V.sm : dS / TC.F;
+  const busy = V.frame(dt, TC);
+  syncTimebar(now);
+  if ((st.play && !TC.paused) || busy) kick(); else lastNow = 0;
 }
 function drawShot(p, t, dt) {
   V.updateDamage(progFn(t));
@@ -1085,7 +1146,7 @@ function drawShot(p, t, dt) {
   V.beginProj();
   const fr = [];
   let focus = null;
-  const tTail = simTime(p.tl, Math.max(0, Math.min(p.T, p.tl.total) - 0.06));
+  const tTail = TC.auto ? simTime(p.tl, Math.max(0, Math.min(p.T, p.tl.total) - 0.06)) : Math.max(p.tl.ts[0], t - Math.min(0.03 / TC.F, 2e-4));
   for (const tr of p.res.tracks) {
     const q = trackAt(tr, t); if (!q) continue;
     const z = zAtIdx(tr, q.i, q.f);
@@ -1167,7 +1228,8 @@ function showResults(res) {
     const stopped = L.end && L.end !== 'exit';
     if (stopped) tr.className = 'stop';
     const took = L.eOut != null ? Math.max(0, L.eIn - L.eOut) : L.eIn;
-    tr.innerHTML = `<td><i style="background:${m && m.color ? m.color : '#888'}"></i>${esc(L.label)}${L.by === 'jet' ? ' (jet)' : ''}</td><td>${fmtLen(L.len || 0)}${part && !part.bg && Math.abs((L.len || 0) - part.thick) > part.thick * 0.08 && L.end === 'exit' ? `<small>${fmtLen(part.thick)} plate</small>` : ''}</td><td>${fmtV(L.vIn)} &rarr; ${stopped ? esc(endWord(L.end)) : fmtV(L.vOut || 0)}</td><td>${L.by === 'jet' ? '-' : fmtE(took)}</td>`;
+    const who = part && part.raw && part.raw.who ? part.raw.zone : null, ZN = { head: 'head', chest: 'chest', abdomen: 'belly', arm: 'arm', leg: 'leg', gear: 'helmet' };
+    tr.innerHTML = `<td><i style="background:${m && m.color ? m.color : '#888'}"></i>${esc(who && who !== 'gear' ? L.label + ' (' + (ZN[who] || who) + ')' : L.label)}${L.by === 'jet' ? ' (jet)' : ''}</td><td>${fmtLen(L.len || 0)}${part && !part.bg && !who && Math.abs((L.len || 0) - part.thick) > part.thick * 0.08 && L.end === 'exit' ? `<small>${fmtLen(part.thick)} plate</small>` : ''}</td><td>${fmtV(L.vIn)} &rarr; ${stopped ? esc(endWord(L.end)) : fmtV(L.vOut || 0)}</td><td>${L.by === 'jet' ? '-' : fmtE(took)}</td>`;
     tb.appendChild(tr);
   }
   if (!rows.length) tb.innerHTML = '<tr><td colspan="4">It never touched the target.</td></tr>';
@@ -1175,11 +1237,48 @@ function showResults(res) {
   const solid = res.layers.filter(L => L.by !== 'jet' && st.world.parts[L.part] && !st.world.parts[L.part].bg);
   const los = solid.reduce((s, L) => s + (L.len || 0), 0), areal = solid.reduce((s, L) => s + (MAT[L.mat] ? MAT[L.mat].rho : 0) * (L.len || 0), 0);
   $('rLos').innerHTML = solid.length ? `Along the line of fire it went through <b>${solid.length} layer${solid.length > 1 ? 's' : ''}</b>, <b>${fmtLen(los)}</b> of material weighing <b>${Math.round(areal).toLocaleString('en-US')} kg/m²</b> (as heavy as ${fmtLen(areal / 7850)} of steel).` : '';
+  peopleReport(res);
   damageReport(res);
   recovered(res);
   $('rFact').innerHTML = `<b>Did you know?</b> ${esc(st.src === 'bench' ? st.map.fact : st.preset.fact)}`;
   $('rAmmoInfo').textContent = `${st.ammo.name}: ${st.ammo.info || ''}`;
   ballisticLimit(res);
+}
+// the people inside: what happened to each of them, and what the armour did for them
+function peopleReport(res) {
+  const el = $('rPeople'), ppl = res.after ? res.after.groups.filter(g => g.person && g.inj) : [];
+  if (!ppl.length) { el.hidden = true; el.innerHTML = ''; return; }
+  const cnt = [0, 0, 0, 0, 0];
+  for (const G of ppl) cnt[G.inj.lvl]++;
+  const sum = [4, 3, 2, 1, 0].filter(l => cnt[l]).map(l => `${cnt[l]} ${Phys.STATUS[l].toLowerCase()}`).join(', ');
+  const kJ = E => E >= 1e6 ? `${(E / 1e6).toFixed(1)} MJ` : E >= 1000 ? `${(E / 1000).toFixed(E < 1e4 ? 1 : 0)} kJ` : `${Math.round(E)} J`;
+  const kPa = P => `${Math.round(P).toLocaleString('en-US')} kPa`;
+  const rows = ppl.map(G => {
+    const j = G.inj, lines = [];
+    const explained = (j.E0 > 0 && j.inLine) || j.P0 > 5;
+    const cause = j.causes && j.causes.length ? j.causes.map(c => c.txt).join('; ') : explained ? '' : 'Nothing reached them.';
+    if (cause) lines.push(cause.charAt(0).toUpperCase() + cause.slice(1) + (/[.!]$/.test(cause) ? '' : '.'));
+    // the round
+    if (j.E0 > 0 && j.inLine) {
+      if (j.reached && j.Er > 0) {
+        const pct = clamp(Math.round((1 - j.Er / j.E0) * 100), 0, 100);
+        lines.push(`The round hit the armour with <b>${kJ(j.E0)}</b> and still had <b>${kJ(j.Er)}</b> when it reached them: the armour took <b>${pct}%</b>.`);
+      } else lines.push(`The armour stopped the round: it hit with <b>${kJ(j.E0)}</b> and none of that reached them.`);
+    } else if (j.E0 > 0 && !j.inLine && !(j.P0 > 5)) lines.push('They were not in the line of fire.');
+    // the blast
+    if (j.P0 > 5) {
+      const cut = j.P0 > 0 ? clamp(Math.round((1 - j.P / j.P0) * 100), 0, 100) : 0;
+      lines.push(j.P < j.P0 * 0.97 ? `The blast was <b>${kPa(j.P0)}</b> outside and <b>${kPa(j.P)}</b> where they were: the armour cut it by <b>${cut}%</b>.` : `The blast reached them at full strength: <b>${kPa(j.P)}</b>.`);
+    }
+    if (j.nFrag) lines.push(`${j.nFrag} fragment${j.nFrag > 1 ? 's' : ''} hit them.`);
+    // without it
+    if (j.bare > j.lvl) lines.push(`Without the armour: <b class="p-l${j.bare}">${Phys.STATUS[j.bare]}</b>.`);
+    else if (j.lvl > 0 && j.bare === j.lvl && (j.E0 > 0 || j.P0 > 5)) lines.push(`Without the armour it would have been the same: <b class="p-l${j.bare}">${Phys.STATUS[j.bare]}</b>.`);
+    if (j.before && j.before.lvl > 0) lines.push(`Already ${Phys.STATUS[j.before.lvl].toLowerCase()} by an earlier shot.`);
+    return `<li><span class="p-badge p-l${j.lvl}">${esc(Phys.STATUS[j.lvl])}</span><b>${esc(G.label)}</b><p>${lines.join(' ')}</p></li>`;
+  });
+  el.hidden = false;
+  el.innerHTML = `<div class="r-sub">People inside: ${esc(sum)}</div><ul>${rows.join('')}</ul>`;
 }
 function damageReport(res) {
   const el = $('rDamage'), A = res.after;
@@ -1197,7 +1296,7 @@ function damageReport(res) {
     out.push(`<li><b>Knocked loose:</b> ${fs.slice(0, 3).map(f => esc(f.label) + ' (' + fmtMass(f.M * 1000) + (f.dv > 3 ? ', thrown at ' + Math.round(f.dv) + ' m/s' : ', fell') + ')').join('; ')}${fs.length > 3 ? `; and ${fs.length - 3} more` : ''}.</li>`);
   }
   for (const G of A.groups) {
-    if (!G) continue;
+    if (!G || G.person) continue;
     const bits = [];
     if (G.hits) bits.push(`hit ${G.hits} time${G.hits > 1 ? 's' : ''}${G.frags ? ` (${G.frags} by fragments)` : ''}`);
     if (G.cooked) bits.push('its ammunition cooked off');
@@ -1313,7 +1412,7 @@ function repair() {
   Phys.resetDamage(st.world);
   for (const p of st.world.parts) { p.dents = []; p.petals = []; }
   st.lastRes = null; limitTok++;
-  if (V) { V.damageReset(); V.clearPaths(); V.clearFx(); }
+  if (V) { V.damageReset(); V.clearPaths(); V.clearFx(); V.peopleReset(); }
   $('results').hidden = true; setButtons(); refresh();
 }
 function replay() {
@@ -1423,8 +1522,54 @@ function toggleCut() {
   V.setCut(st.cut[k], st.aimZ); capKey = '';
   syncTargetUI(); refresh();
 }
-function toggleSlow() { st.slow = !st.slow; store.set('slow', st.slow); $('slowBtn').classList.toggle('on', st.slow); $('slowBtn').setAttribute('aria-pressed', st.slow ? 'true' : 'false'); }
-$('cutBtn').onclick = toggleCut; $('slowBtn').onclick = toggleSlow;
+$('cutBtn').onclick = toggleCut;
+// ------------------------------------------------------------------ slow motion
+// Auto: the game paces each shot, stretched where things happen. Manual: one clock for the round, the blasts, the
+// heat, the rubble and the smoke alike, F times slower than real time (1 = real time, 1e12 = a trillion times slower).
+function fmtFactor(F) {
+  if (!(F > 1.04)) return 'Real time';
+  for (const [d, n] of [[1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million']]) if (F >= d * 0.9995) return `${+(F / d).toPrecision(F / d < 100 ? 2 : 3)} ${n} times slower`;
+  return `${(F < 10 ? +F.toFixed(1) : Math.round(F)).toLocaleString('en-US')} times slower`;
+}
+function fmtDur(s, signed) {
+  const a = Math.abs(s), sg = signed ? (s < 0 ? '-' : '+') : '';
+  if (!(a > 0)) return (signed ? '' : '') + '0 s';
+  for (const [d, n] of [[60, 'min'], [1, 's'], [1e-3, 'ms'], [1e-6, '\u00b5s'], [1e-9, 'ns'], [1e-12, 'ps'], [1e-15, 'fs']]) {
+    if (a >= d * 0.9995 || d === 1e-15) { const v = a / d; return sg + (v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v)) + ' ' + n; }
+  }
+}
+function setTC(o) {
+  Object.assign(TC, o);
+  store.set('tAuto', TC.auto); store.set('tF', TC.F);
+  if (o.auto === false && st.play) st.play.T = invTime(st.play.tl, st.play.t);
+  tbKey = ''; kick();
+}
+function curFactor() { return TC.auto ? (st.play ? st.play.feff || 1 : 1 / Math.max(V ? V.sm : 1, 1e-3)) : TC.F; }
+function nudgeSlow(d) { setTC({ auto: false, F: clamp(Math.pow(10, Math.round((Math.log10(curFactor()) + d) * 4) / 4), 1, 1e12) }); }
+function togglePause() { setTC({ paused: !TC.paused }); }
+$('tSlow').addEventListener('input', () => setTC({ auto: false, F: clamp(Math.pow(10, +$('tSlow').value), 1, 1e12) }));
+$('tPause').onclick = togglePause;
+$('tAuto').onclick = () => setTC({ auto: !TC.auto });
+$('tSkip').onclick = () => skipPlay();
+let tbKey = '', tbAt = 0;
+function syncTimebar(now) {
+  if (now - tbAt < 90 && tbKey) return;
+  tbAt = now;
+  const F = curFactor(), lg = Math.log10(Math.max(F, 1));
+  const fac = (TC.auto ? 'Auto: ' : '') + fmtFactor(F) + (F > 1.04 ? ' \u00b7 1 s = ' + fmtDur(1 / F) : '');
+  const ck = clk.t0 == null ? '' : (st.play && clk.t < clk.t0 ? fmtDur(clk.t - clk.t0, true) + ' to impact' : fmtDur(clk.t - clk.t0, true) + ' after impact');
+  const key = fac + '|' + ck + '|' + TC.paused + '|' + TC.auto + '|' + !!st.play + '|' + (TC.auto ? lg.toFixed(2) : '');
+  if (key === tbKey) return;
+  tbKey = key;
+  $('tFactor').textContent = TC.paused ? 'Paused \u00b7 ' + fac : fac;
+  $('tClock').textContent = ck;
+  if (TC.auto || document.activeElement !== $('tSlow')) $('tSlow').value = clamp(lg, 0, 12).toFixed(2);
+  $('tSlow').setAttribute('aria-valuetext', fmtFactor(F));
+  $('timebar').classList.toggle('auto', TC.auto);
+  $('tAuto').classList.toggle('on', TC.auto); $('tAuto').setAttribute('aria-pressed', TC.auto ? 'true' : 'false');
+  $('tPause').setAttribute('aria-pressed', TC.paused ? 'true' : 'false'); $('tPause').setAttribute('aria-label', TC.paused ? 'Play' : 'Pause');
+  $('tSkip').hidden = !st.play;
+}
 document.addEventListener('keydown', e => {
   if (!$('intro').hidden || !$('about').hidden || !$('dailyDone').hidden) {
     if (e.key === 'Escape' && !$('about').hidden) $('about').hidden = true;
@@ -1441,6 +1586,9 @@ document.addEventListener('keydown', e => {
   }
   const k = e.key.toLowerCase();
   if (k === 'c') { toggleCut(); return; }
+  if (k === 'p') { togglePause(); return; }
+  if (k === ',' || k === '<') { nudgeSlow(0.25); return; }
+  if (k === '.' || k === '>') { nudgeSlow(-0.25); return; }
   if (k === 'v') { setView(VIEWS[(viewIdx + 1) % VIEWS.length]); return; }
   if (st.mode !== 'sandbox' || st.play) return;
   if (e.key === 'ArrowUp') { nudgeAim(1, 0, e.shiftKey); e.preventDefault(); }
@@ -1614,7 +1762,6 @@ $('goDaily').onclick = () => { $('intro').hidden = true; audio(); enterDaily(); 
 // ------------------------------------------------------------------ boot
 setMuteIcon();
 introStats();
-$('slowBtn').classList.toggle('on', st.slow); $('slowBtn').setAttribute('aria-pressed', st.slow ? 'true' : 'false');
 if (V) {
   new ResizeObserver(() => { V.resize(); kick(); }).observe($('stage'));
   V.resize();
@@ -1625,7 +1772,7 @@ setTimeout(() => $('stageTip').classList.add('gone'), 5000);
 // test hook (headless checks)
 self.__breach = {
   st, MAPS, AMMO, STACKS, fire: () => fireNow(), skip: skipPlay, setPreset, setBench, setAmmo, enterDaily, enterSandbox, repair, toggleCut, setView,
-  busy: () => !!st.play, verdict: () => st.lastRes && st.lastRes.verdict, view: V,
+  setTC, busy: () => !!st.play, verdict: () => st.lastRes && st.lastRes.verdict, view: V,
   aimAt: (y, z) => { st.aim[1] = y; st.aimZ = z; aimMoved(); },
   presetDef, layersOf, layerInfo, flat, polyThick, polyOfRaw, minorAxis, extentAlong, isStrip,
 };

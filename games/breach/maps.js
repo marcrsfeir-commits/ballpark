@@ -81,6 +81,7 @@
       view: [-0.75, -0.12, 2.55, 1.75], aim: [0.0, 0.62, 0], ammo: 'p9', range: 10,
       tests: ['p22', 'p9', 'r556', 'bb', 'longbow', 'baseball', 'buck'],
       goal: goal(0.13, 0.36, 1.54, 1.0, 'Cabin'),
+      people: [{ name: 'Driver', pose: 'sitlow', view: 'front', f: 1, s: 0.88, x: 0.483, y: 0.306 }, { name: 'Passenger', pose: 'sitlow', view: 'front', f: 1, s: 0.88, x: 1.317, y: 0.306 }],
       parts: [
         ground(-0.75, 2.55, 0.12, 'asphalt', 'Road'),
         RR('rubber', 0.02, 0, 0.24, 0.62, 0.07, 'Tyre'), RR('alu', 0.06, 0.12, 0.16, 0.38, 0.03, 'Wheel rim'),
@@ -96,9 +97,9 @@
         R('mild', 0.1, 0.34, 0.0008, 0.61, 'Door inner panel'), R('plastic', 0.101, 0.34, 0.003, 0.61, 'Door trim'),
         P('tglass', [[0.012, 0.95], [0.016, 0.95], [0.09, 1.36], [0.086, 1.36]], 'Side window'),
         // seats & console
-        R('mild', 0.24, 0.36, 0.003, 0.52, 'Seat frame'), R('foam', 0.243, 0.36, 0.48, 0.5, 'Seat cushion'), R('mild', 0.723, 0.36, 0.003, 0.52, 'Seat frame'),
+        R('mild', 0.24, 0.36, 0.003, 0.19, 'Seat frame'), R('foam', 0.243, 0.36, 0.48, 0.17, 'Seat cushion'), R('mild', 0.723, 0.36, 0.003, 0.19, 'Seat frame'),
         box('plastic', 0.82, 0.31, 0.16, 0.28, 0.003, 'Centre console'),
-        R('mild', 1.074, 0.36, 0.003, 0.52, 'Seat frame'), R('foam', 1.077, 0.36, 0.48, 0.5, 'Seat cushion'), R('mild', 1.557, 0.36, 0.003, 0.52, 'Seat frame'),
+        R('mild', 1.074, 0.36, 0.003, 0.19, 'Seat frame'), R('foam', 1.077, 0.36, 0.48, 0.17, 'Seat cushion'), R('mild', 1.557, 0.36, 0.003, 0.19, 'Seat frame'),
         // right door
         R('plastic', 1.696, 0.34, 0.003, 0.61, 'Door trim'), R('mild', 1.699, 0.34, 0.0008, 0.61, 'Door inner panel'),
         tube('hsla', 1.745, 0.56, 0.017, 0.0025, 'Side-impact beam'),

@@ -35,9 +35,17 @@
         <button class="vb" type="button" data-view="top" aria-label="View from above">Top</button>
         <span class="vsep" aria-hidden="true"></span>
         <button class="vb tog" type="button" id="cutBtn" aria-pressed="false">Cutaway</button>
-        <button class="vb tog" type="button" id="slowBtn" aria-pressed="false">Slow-mo</button>
       </div>
       <div class="pop" id="pop" hidden aria-live="polite"></div>
+      <div class="timebar" id="timebar" role="group" aria-label="Slow motion">
+        <button class="tb-btn tb-play" type="button" id="tPause" aria-label="Pause" aria-pressed="false" title="Pause (P)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect class="i-pause" x="3.5" y="2.5" width="3.2" height="11" rx="1"/><rect class="i-pause" x="9.3" y="2.5" width="3.2" height="11" rx="1"/><path class="i-play" d="M4.5 2.6 L13.2 8 L4.5 13.4 Z"/></svg></button>
+        <div class="tb-mid">
+          <input type="range" id="tSlow" min="0" max="12" step="0.05" value="4" aria-label="Slow motion, how many times slower than real time" title="Slower to the right (, and . keys)">
+          <div class="tb-read"><b id="tFactor">Auto</b><span id="tClock"></span></div>
+        </div>
+        <button class="tb-btn tb-auto on" type="button" id="tAuto" aria-pressed="true" title="Let the game pick the pace">Auto</button>
+        <button class="tb-btn" type="button" id="tSkip" hidden title="Jump to the end of this shot">Skip</button>
+      </div>
       <div class="stage-tip" id="stageTip">Drag to orbit, pinch or scroll to zoom. Tap the target to aim.</div>
       <div class="glfail" id="glFail" hidden><b>3D is switched off</b><span>This browser could not start WebGL, so the range cannot be drawn. A recent Chrome, Edge, Firefox or Safari will work.</span></div>
     </div>
@@ -116,6 +124,7 @@
       <section class="results" id="results" hidden aria-live="polite">
         <div class="r-verdict"><b id="rTitle">-</b><span id="rDetail"></span></div>
         <p class="r-limit" id="rLimit"></p>
+        <div class="people" id="rPeople" hidden></div>
         <div class="r-sub">Speed through the target</div>
         <canvas id="graph" class="graph" width="600" height="220" aria-label="Speed versus distance graph"></canvas>
         <table class="layers"><thead><tr><th>Layer</th><th>Path</th><th>Speed in / out</th><th>Took</th></tr></thead><tbody id="rLayers"></tbody></table>

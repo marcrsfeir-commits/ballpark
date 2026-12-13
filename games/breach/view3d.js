@@ -59,7 +59,7 @@ vec3 bBody(float T) {
 }
 `;
 const FRAG_CUT = `
-float bRing = 0.0, bDark = 0.0;
+float bRing = 0.0, bDark = 0.0; vec3 bHot = vec3(0.0);
 for (int i = 0; i < ${NC}; i++) {
   if (i >= uNC) break;
   vec3 a = uCA[i].xyz; vec3 ab = uCB[i].xyz - a;
@@ -76,12 +76,18 @@ for (int i = 0; i < ${NS}; i++) {
   // broken, crumbly or torn edges: the radius wanders with a little 3D noise (two octaves)
   float rr = ar;
   if (jag > 0.0) { vec3 nq = q * (3.2 / ar) + uSk[i].z; rr = ar * (1.0 + jag * ((bNoise(nq) * 0.65 + bNoise(nq * 2.7) * 0.35) * 2.0 - 1.0)); }
-  if (r > 0.0) { if (d < rr) discard; bRing = max(bRing, (ty > 1.5 ? 0.85 : 1.0) * (1.0 - smoothstep(rr, rr * (ty > 1.5 ? 1.25 : 1.4), d))); }
+  if (r > 0.0) {
+    if (d < rr) discard;
+    bRing = max(bRing, (ty > 1.5 ? 0.85 : 1.0) * (1.0 - smoothstep(rr, rr * (ty > 1.5 ? 1.25 : 1.4), d)));
+    // a hole still opening (or just opened) under great heat: its edge glows, white where it is hottest
+    float hw = uSk[i].w;
+    if (hw > 0.0) bHot = max(bHot, bBody(900.0 + 2900.0 * hw) * hw * 5.0 * (1.0 - smoothstep(rr, rr * 1.32 + 0.0015, d)));
+  }
   else if (ty > 2.5) bDark = max(bDark, 0.97 * (1.0 - smoothstep(rr * 0.55, rr, d)));
   else bDark = max(bDark, 0.85 * (1.0 - smoothstep(rr * 0.3, rr, d)));
 }
 // heat: glowing while hot (now), and the marks it leaves (peak): temper colours on steel, char on things that burn, soot
-vec3 bGlow = vec3(0.0); float bTint = 0.0; vec3 bTintC = vec3(0.0);
+vec3 bGlow = bHot; float bTint = 0.0; vec3 bTintC = vec3(0.0);
 for (int i = 0; i < ${NH}; i++) {
   if (i >= uNH) break;
   float r = uHt[i].w; float d = length(vWP - uHt[i].xyz);
@@ -110,7 +116,7 @@ function addDamage(mat) {
       .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, bTintC, bTint);\n  diffuseColor.rgb *= (1.0 - 0.5 * bRing) * (1.0 - 0.72 * bDark);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += bGlow;');
   };
-  mat.customProgramCacheKey = () => 'breach-dmg-3';
+  mat.customProgramCacheKey = () => 'breach-dmg-4';
   return U;
 }
 
@@ -303,6 +309,45 @@ export function createView(canvas) {
   // the things inside ride on rigs (one per group: a jet with its wings and wheels) so a blast can throw them
   let rigs = new Map();
   const heatBorn = new Map();
+  let hclk = 0; // the heat clock (ms of view time): glows cool on it, so slow motion keeps them hot
+  // holes opening over time: a blast hole grows as the shock runs through the solid (r = (E t^2 / rho)^(1/5)), a burnt
+  // or melted one more slowly; rubble breaks off as the edge reaches it
+  let GROW = new Map(), growing = new Set(), lastProg = null;
+  function growOf(h, p, shot) {
+    let g = GROW.get(h);
+    if (g) return g;
+    if (!fxLive || h.shot !== shot || !(h.kind === 'blast' || h.kind === 'vapor' || h.kind === 'melt' || h.kind === 'burn')) return null;
+    let full, aF;
+    if (h.kind === 'melt' || h.kind === 'burn') { full = 1.6; aF = 0.9; }
+    else {
+      const En = Math.max(h.W || 1, 1e-4) * 4.184e6, rho = (p.m && p.m.rho) || 2000;
+      full = clamp(Math.sqrt(rho / En) * Math.pow(h.r, 2.5), 1e-12, 3);
+      aF = clamp(0.3 + 0.12 * Math.log10(1 + (h.W || 1)), 0.3, 1.1);
+    }
+    // past any sane speed the hole is effectively infinite: no growth to show (Infinity x 0 would put NaN in the shader)
+    if (!isFinite(h.r) || !(full > 0) || !isFinite(full) || !isFinite(aF)) return null;
+    g = { h, age: 0, full, aF: reduceM ? 0.15 : aF, f: 0, rim: h.kind === 'vapor' ? 1 : h.kind === 'melt' ? 0.8 : h.kind === 'blast' ? 0.3 : 0, rimNow: 0, cool: 0, pend: [], done: false };
+    g.rimNow = g.rim;
+    GROW.set(h, g); growing.add(g);
+    return g;
+  }
+  function stepGrow(dV, dS) {
+    if (!growing.size) return false;
+    for (const g of growing) {
+      if (!g.done) {
+        g.age += env.manual ? dS / env.F : dS * g.full / g.aF;
+        const x = Math.min(1, g.age / g.full);
+        g.f = g.h.kind === 'melt' || g.h.kind === 'burn' ? Math.sqrt(x) : Math.pow(x, 0.4);
+        if (x >= 1) { g.done = true; g.f = 1; }
+      } else {
+        g.cool += dV;
+        g.rimNow = g.rim * Math.exp(-g.cool / 2.5);
+      }
+      if (g.pend.length) { const rr = g.h.r * g.f; g.pend = g.pend.filter(q => { if (g.done || q.d <= rr) { q.fn(); return false; } return true; }); }
+      if (g.done && g.rimNow < 0.02 && !g.pend.length) growing.delete(g);
+    }
+    return true;
+  }
 
   // ---------------------------------------------------------------- materials
   function makeMat(p, rep) {
@@ -348,7 +393,7 @@ export function createView(canvas) {
   function setTarget(t) {
     T = t; cutApplied = null;
     clearGroup(tgroup); clearGroup(dgroup); clearPaths(); clearFx(); clearProj(); clearRubble();
-    tubes.clear(); petalMeshes.clear(); meshes = []; rigs = new Map(); heatBorn.clear(); solid = null;
+    tubes.clear(); petalMeshes.clear(); meshes = []; rigs = new Map(); people = new Map(); if (tagBox) tagBox.textContent = ''; heatBorn.clear(); solid = null; GROW = new Map(); growing.clear(); lastProg = null;
     const w = t.world, V = w.view, vw = V[2] - V[0], vh = V[3] - V[1];
     S = Math.hypot(vw, vh); center.set((V[0] + V[2]) / 2, (V[1] + V[3]) / 2, 0);
     depth = t.depth; floorY = t.floorY;
@@ -387,6 +432,7 @@ export function createView(canvas) {
     }
     for (const M of meshes) M.spentFx = !!M.p.spent;
     for (const rig of rigs.values()) initRig(rig);
+    buildPeople();
     buildSolid();
     // goal zone
     if (t.src !== 'bench' && w.goal) {
@@ -411,7 +457,7 @@ export function createView(canvas) {
     const fc = t.src === 'bench' ? '#3b3f46' : shadeHex(pal[2], -0.25).getStyle();
     floorMat.color.set(fc);
     const fsz = S * 240; floor.scale.set(fsz, fsz, 1); floor.position.set(center.x, floorY - 0.0005 * S, 0);
-    const tile = SA.niceStep(S / 5); gridTex.repeat.set(fsz / tile, fsz / tile); gridTex.offset.set((center.x / tile) % 1, 0);
+    const tile = SA.niceStep(S / 5); floorTile = tile; gridTex.repeat.set(fsz / tile, fsz / tile); gridTex.offset.set((center.x / tile) % 1, 0);
     if (space) {
       if (!stars) {
         const n = 1600, pos = new Float32Array(n * 3), R = Phys.rng('stars');
@@ -451,7 +497,7 @@ export function createView(canvas) {
   function drawCap(vis) {
     if (!T || !cutOn) return;
     capG.setTransform(1, 0, 0, 1, 0, 0); capG.clearRect(0, 0, capCv.width, capCv.height);
-    SA.drawWorld(capG, capTF, T.world, vis, { w: capCv.width, h: capCv.height, noGhost: true, skip: p => p.gone || (p.content && Math.abs(cutZ - p.zc) > p.zw / 2) });
+    SA.drawWorld(capG, capTF, T.world, vis, { w: capCv.width, h: capCv.height, noGhost: true, skip: p => p.gone || (p.raw && p.raw.who) || (p.content && Math.abs(cutZ - p.zc) > p.zw / 2) });
     capTex.needsUpdate = true;
   }
   let cutApplied = null;
@@ -497,9 +543,10 @@ export function createView(canvas) {
   // prog(item, isChannel) -> 0..1 how much of this damage exists at the current playback time
   function updateDamage(prog) {
     if (!T) return;
+    lastProg = prog;
     for (const M of meshes) {
       const p = M.p, U = M.U;
-      M.mesh.visible = !(p.spent && prog(p.spent) >= 1);
+      M.mesh.visible = !M.person && !(p.spent && prog(p.spent) >= 1);
       if (!U) continue;
       const cut = CUT_KINDS.has(p.m.kind);
       const list = [];
@@ -508,10 +555,11 @@ export function createView(canvas) {
       let n = 0;
       for (const [c, f] of list) {
         if (n >= NC) break;
+        if (!isFinite(c.x0) || !isFinite(c.y0) || !isFinite(c.x1) || !isFinite(c.y1)) continue;
         const z = c.z || 0, dx = c.x1 - c.x0, dy = c.y1 - c.y0, len = Math.hypot(dx, dy) || 1e-9, ux = dx / len, uy = dy / len;
-        const ext = c.r * 2 + (c.ext || 0);
+        const cr = Math.min(c.r, 1e4), ext = Math.min(cr * 2 + (c.ext || 0), 1e4);
         const bx = c.x0 + dx * f, by = c.y0 + dy * f, eb = f >= 1 && c.exit ? ext : 0;
-        U.uCA.value[n].set(c.x0 - ux * ext, c.y0 - uy * ext, z, c.r);
+        U.uCA.value[n].set(c.x0 - ux * ext, c.y0 - uy * ext, z, cr);
         U.uCB.value[n].set(bx + ux * eb, by + uy * eb, z, cut ? 0 : 1);
         n++;
       }
@@ -520,9 +568,10 @@ export function createView(canvas) {
       const jagB = BRITTLE.has(kd) ? 0.34 : kd === 'metal' ? 0.15 : 0.22;
       const seed = it => ((Math.abs(it.x * 12.9898 + it.y * 78.233 + (it.z || 0) * 37.719) * 437.585) % 1) * 61;
       for (const h of p.holes) {
-        if (s >= NS) break; if (prog(h) < 1) continue;
-        const melt = h.kind === 'melt' || h.kind === 'burn';
-        SK[s].set(melt ? 0.07 : h.kind ? jagB : 0.1, melt ? 2 : 1, seed(h), 0); SP[s++].set(h.x, h.y, h.z || 0, h.r);
+        if (s >= NS) break; if (prog(h) < 1 || !isFinite(h.x) || !isFinite(h.y) || !(h.r >= 0)) continue;
+        const melt = h.kind === 'melt' || h.kind === 'burn', g = growOf(h, p, prog.shot);
+        if (g && g.f <= 0) continue;
+        SK[s].set(melt ? 0.07 : h.kind ? jagB : 0.1, melt ? 2 : 1, seed(h), g ? (g.done ? g.rimNow : g.rim) : 0); SP[s++].set(h.x, h.y, h.z || 0, Math.min(g ? h.r * g.f : h.r, 1e4));
       }
       for (const k of p.marks) {
         if (s >= NS) break; if (prog(k) < 1) continue;
@@ -556,7 +605,7 @@ export function createView(canvas) {
       U.uND.value = d;
     }
     updateTubes(prog); updatePetals(prog);
-    updateHeat(performance.now());
+    updateHeat(hclk);
     // a reactive tile that went off is gone: show it bursting into pieces once
     for (const M of meshes) {
       if (!M.p.spent) { M.spentFx = false; continue; }
@@ -572,9 +621,12 @@ export function createView(canvas) {
       for (const h of M.heat) {
         let b = heatBorn.get(h); if (b == null) { b = fxLive ? now : now - 6e4; heatBorn.set(h, b); }
         const age = (now - b) / 1000, hold = h.src === 'fire' ? 8 : 0, tau = h.src === 'fire' ? 5 : h.src === 'hit' ? 3.5 : 2.5;
-        const Tn = 293 + (h.T - 293) * (age < hold ? 1 : Math.exp(-(age - hold) / tau));
+        const fr = h.src === 'blast' && age < 30 ? FX.front(h.x, h.y, h.z || 0) : 1;
+        if (fr <= 0.02) continue;
+        if (fr < 1) hot = true;
+        const Tn = 293 + (h.T - 293) * Math.min(1, fr * 1.4) * (age < hold ? 1 : Math.exp(-(age - hold) / tau));
         if (Tn > 650) hot = true;
-        M.U.uHt.value[n].set(h.x, h.y, h.z || 0, h.r); M.U.uHk.value[n].set(Tn, h.T, M.hk, 0); n++;
+        M.U.uHt.value[n].set(h.x, h.y, h.z || 0, h.r * fr); M.U.uHk.value[n].set(Tn, h.T, M.hk, 0); n++;
       }
       M.U.uNH.value = n;
     }
@@ -657,6 +709,7 @@ export function createView(canvas) {
     return g;
   }
   function damageReset() {
+    GROW = new Map(); growing.clear();
     for (const tb of tubes.values()) tb.removeFromParent();
     tubes.clear();
     for (const m of petalMeshes.values()) { dgroup.remove(m); m.geometry.dispose(); }
@@ -797,11 +850,11 @@ export function createView(canvas) {
   const reduceM = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // slow motion for small targets: speeds x sm, gravity x sm^2
   const smOf = () => clamp(Math.sqrt(S / 30), 0.12, 1);
-  let wide = null, fogBase = null; // blast camera (see wideCam)
+  let wide = null, fogBase = null, floorTile = 1; // blast camera (see wideCam)
   const env = {
     get S() { return S; }, get sm() { return smOf(); }, get floorY() { return floorY; }, get floorOn() { return floor.visible; },
     get cx() { return center.x; }, get vac() { return !!(T && (T.vacuum || T.scene === 'space')); }, get water() { return !!(T && T.world.medium && T.world.medium.id === 'water'); },
-    reduce: reduceM, wind: 0.15, farR: 0,
+    reduce: reduceM, wind: 0.15, farR: 0, manual: false, F: 1,
     get floorColor() { return floorMat.color; },
     solidAt: (x, y, z) => solidAt(x, y, z),
   };
@@ -859,9 +912,11 @@ export function createView(canvas) {
   // e: {x,y,z,W,rf,hot,cook,era}
   // a blast bigger than the scene: back the camera off to take in the fireball and what rises out of it
   function explode(e) {
-    const rf = FX.explode(e);
-    if (fxLive && rf > S * 0.45 && !userTook && !reduceM) wideCam(e, rf);
+    const B = FX.explode(e);
+    if (fxLive && B && B.rf > S * 0.45 && !userTook && !reduceM) wideCam(B);
+    return B;
   }
+  function ejecta(x, y, z, dx, dy, v, En, col) { if (fxLive) FX.ejecta(x, y, z, dx, dy, v, En, col); }
 
   const dustOf = p => { const c = new THREE.Color(p.m.color || '#999'); return BRITTLE.has(p.m.kind) || p.m.kind === 'board' ? c.lerp(new THREE.Color('#d8d2c6'), 0.35) : c.lerp(new THREE.Color('#5d5852'), 0.4); };
   function zSpan(p) {
@@ -935,6 +990,7 @@ export function createView(canvas) {
     } else { pw = pt = clamp(Math.cbrt(vp), S * 0.003, Math.min(Math.max(t, S * 0.004), S * 0.07)); }
     const fx = from ? from.x : h.x, fy = from ? from.y : h.y - r * 0.5, fz = from ? (from.z || 0) : hz, rf = from && from.rf ? from.rf : r;
     const vapor = h.kind === 'vapor', vcap = from ? (vapor ? 170 : 130) : 40;
+    const gr = growOf(h, p, h.shot), later = (d, fn) => { if (gr && !gr.done) gr.pend.push({ d, fn }); else fn(); };
     const cP = new V3(), cen = pts.reduce((a, q) => a.set(a.x + q[0], a.y + q[1], a.z + q[2]), cP).divideScalar(pts.length);
     for (let i = 0; i < n; i++) {
       const q = pts[i % pts.length], j = pw * 0.6;
@@ -947,11 +1003,12 @@ export function createView(canvas) {
       const k = 0.45 + 1.9 * R() * R() * R(), kv = clamp(1 / Math.sqrt(k), 0.6, 1.4), c = { x, y, z, vx: d.x * v * kv, vy: d.y * v * kv, vz: d.z * v * kv, color: col.clone().offsetHSL(0, 0, (R() - 0.5) * 0.1), g, glow, cool: vapor ? 3 : 2 };
       if (flat) { c.sx = pw * k * (0.6 + R() * 0.8) / 2; c.sy = pt / 2; c.sz = pw * k * (0.6 + R() * 0.8) / 2; c.flat = true; c.spin = (R() - 0.5) * 30; }
       else { c.s = pw * k / 2; }
-      FX.chunk(c);
+      later(Math.hypot(x - h.x, y - h.y, z - hz), () => FX.chunk(c));
     }
     const dc = dustOf(p), nd = Math.round(clamp(3 + Math.cbrt(V) / S * 70, 3, 26) * (coarse ? 0.55 : 1) * (grains ? 1.8 : 1));
-    FX.dust(cen.x, cen.y, cen.z, '#' + dc.getHexString(), clamp(Math.cbrt(V) * 0.8, S * 0.01, S * 0.25), nd, { a: BRITTLE.has(kind) || grains ? 0.6 : 0.4, delay: 0.25 });
-    if (vapor) FX.molten(cen.x, cen.y, cen.z, Math.min(r, Math.cbrt(V) + S * 0.02), Math.round(clamp(8 + Math.cbrt(V) / S * 60, 8, 30)), Math.min(r * 4, S * 0.5));
+    const dcen = Math.hypot(cen.x - h.x, cen.y - h.y, cen.z - hz);
+    later(dcen, () => FX.dust(cen.x, cen.y, cen.z, '#' + dc.getHexString(), clamp(Math.cbrt(V) * 0.8, S * 0.01, S * 0.25), nd, { a: BRITTLE.has(kind) || grains ? 0.6 : 0.4, delay: 0.25 }));
+    if (vapor) later(dcen * 0.5, () => FX.molten(cen.x, cen.y, cen.z, Math.min(r, Math.cbrt(V) + S * 0.02), Math.round(clamp(8 + Math.cbrt(V) / S * 60, 8, 30)), Math.min(r * 4, S * 0.5)));
   }
   // a whole part breaks up: a reactive tile going off, or something torn apart by a blast
   // o: {vx, vy (real m/s), spread (m/s), glow, M (matrix if the part has moved)}
@@ -1042,7 +1099,7 @@ export function createView(canvas) {
     // thrown high, it would hang off screen for many seconds (a turret under a tonne of TNT goes ~300 m up): play the arc out of
     // slow motion and up to 4x faster, spinning at its real rate, so it comes back down while you are still watching
     const vy = rig.vel.y / sm, H = vy > 0 ? vy * vy / 19.6 : 0;
-    if (H > S * 1.5) {
+    if (H > S * 1.5 && !env.manual) {
       const c = clamp(Math.sqrt(H / (S * 3)), 1, 4), c0 = rig.tsC || 1;
       if (c / sm > (rig.ts || 1)) { rig.w.multiplyScalar(c0 / c); rig.tsC = c; rig.ts = c / sm; }
     }
@@ -1083,6 +1140,161 @@ export function createView(canvas) {
     const dur = clamp(9 + (kg || 0) / 400, 9, 18) * (reduceM ? 0.6 : 1);
     if (rig) { rig.charT = 0; FX.emitter({ pos: rig.center, r, rz: Math.min(rig.size * 0.3, rig.parts[0].zw * 0.5), dur, kind: 'fire', rate: clamp(22 + r / S * 200, 22, 60) * (coarse ? 0.6 : 1), yOff: -rig.size * 0.1 }); }
   }
+  // ---------------------------------------------------------------- people: crash-test dummies
+  // The physics hit-tests a flat silhouette of each person; this draws the body that silhouette came from, from the same pose
+  // skeleton, and colours each part of it by how badly it is hurt: yellow unhurt, then orange, red, deep red, maroon for killed.
+  const HURT = ['#e8b830', '#f09a2a', '#e8642a', '#d42b2b', '#5a1d1d'].map(c => new THREE.Color(c));
+  const GEAR = { aramid: '#56603f', plastic: '#ecebe6', mild: '#8d939a', steel: '#8d939a', ti: '#9aa0a6', cfrp: '#2b2d31' };
+  const ZONES = ['head', 'chest', 'abdomen', 'arm', 'leg'];
+  const UPV = new V3(0, 1, 0), tagV = new V3(), sV2 = new V3();
+  const FALL = { stand: 84, kneel: 72, crouch: 70, sit: 20, sitlow: 16, pilot: 12, recline: 8, prone: 0 };
+  let people = new Map(), tagBox = null, markTex = null;
+  const woundGeo = new THREE.SphereGeometry(1, 10, 8), woundMat = new THREE.MeshStandardMaterial({ color: '#2a1a12', roughness: 0.95 });
+  function dummyMark() {
+    // the black-and-yellow target on the side of a crash-test dummy's head (drawn on a cap of a sphere: across = around it)
+    if (!markTex) markTex = canvasTex(64, 64, (g, w, h) => {
+      for (let i = 0; i < 4; i++) { g.fillStyle = i % 2 ? '#141414' : '#f4d43a'; g.fillRect(i * w / 4, 0, w / 4, h); }
+      g.fillStyle = '#141414'; g.fillRect(0, h * 0.8, w, h * 0.2);
+    });
+    return markTex;
+  }
+  function buildPeople() {
+    for (const rig of rigs.values()) {
+      const p0 = rig.parts.find(p => p.raw && p.raw.who); if (!p0 || !p0.raw.person) continue;
+      const meta = p0.raw.person, pz = Phys.POSES[meta.pose] || Phys.POSES.stand, X = Phys.bodyXf(meta), s = meta.s || 1, zc = p0.content ? p0.zc : 0;
+      const front = meta.view === 'front';
+      const at = (fw, up, lat) => { const q = X(fw, up, lat); return new V3(q[0], q[1], q[2] + zc); };
+      const o0 = at(0, 0, 0), fwd = at(1, 0, 0).sub(o0).normalize(), up = at(0, 1, 0).sub(o0).normalize(), lat = at(0, 0, 1).sub(o0).normalize();
+      const mats = {};
+      for (const z of ZONES) mats[z] = new THREE.MeshStandardMaterial({ color: HURT[0].clone(), roughness: 0.45, metalness: 0.05 });
+      const body = new THREE.Group(), segs = [];
+      const limb = (A, B, r, zone, wf) => {
+        const d = B.clone().sub(A), len = d.length();
+        const o = new THREE.Group(); o.position.copy(A).add(B).multiplyScalar(0.5);
+        if (wf && wf !== 1) o.scale.set(front ? wf : 1, 1, front ? 1 : wf);
+        const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(len, 1e-4), 4, 12), mats[zone]);
+        if (len > 1e-6) m.quaternion.setFromUnitVectors(UPV, d.clone().divideScalar(len));
+        m.castShadow = m.receiveShadow = true; o.add(m); body.add(o);
+        segs.push({ A, B, r: r * (wf || 1), zone });
+      };
+      for (const g of pz.segs) {
+        const [fA, uA, lA, fB, uB, lB, r, zone, mir, wf] = g;
+        limb(at(fA, uA, lA), at(fB, uB, lB), r * s, zone, wf);
+        if (mir) limb(at(fA, uA, -lA), at(fB, uB, -lB), r * s, zone, wf);
+      }
+      const hc = at(pz.head[0], pz.head[1], 0), hr = pz.head[2] * s;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(hr, 28, 18), mats.head);
+      head.position.copy(hc); head.castShadow = head.receiveShadow = true; body.add(head);
+      segs.push({ A: hc, B: hc, r: hr, zone: 'head' });
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(hr * 0.2, 12, 8), mats.head);
+      nose.position.copy(hc).addScaledVector(fwd, hr * 0.94).addScaledVector(up, -hr * 0.12); body.add(nose);
+      const gear = meta.gear && meta.gear.helmet;
+      if (gear) {
+        const hm = new THREE.Mesh(new THREE.SphereGeometry(hr * 1.2, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), new THREE.MeshStandardMaterial({ color: GEAR[gear] || '#6b6f74', roughness: 0.6, metalness: gear === 'mild' ? 0.45 : 0.08, side: THREE.DoubleSide }));
+        hm.position.copy(hc).addScaledVector(up, hr * 0.1); hm.quaternion.setFromUnitVectors(UPV, up); hm.castShadow = true; body.add(hm);
+      } else {
+        const capG = new THREE.SphereGeometry(hr * 1.01, 20, 4, 0, Math.PI * 2, 0, 0.5), capM = new THREE.MeshStandardMaterial({ map: dummyMark(), roughness: 0.45 });
+        for (const sd of [1, -1]) { const c = new THREE.Mesh(capG, capM); c.position.copy(hc); c.quaternion.setFromUnitVectors(UPV, lat.clone().multiplyScalar(sd)); body.add(c); }
+      }
+      rig.g.add(body);
+      for (const M of rig.recs) { M.person = true; M.mesh.visible = false; }
+      const P = { rig, mats, body, meta, segs, head: hc.clone().addScaledVector(up, hr * (gear ? 1.6 : 1.4)), lvl: -1, zl: {}, wounds: [], topple: null, fallA: FALL[meta.pose] != null ? FALL[meta.pose] : 40 };
+      for (const z of ZONES) P.zl[z] = 0;
+      P.tag = tagFor(meta.name);
+      people.set(rig.grp, P);
+    }
+  }
+  function tagFor(name) {
+    if (!tagBox) { tagBox = document.createElement('div'); tagBox.className = 'ptags'; tagBox.setAttribute('aria-hidden', 'true'); }
+    if (!tagBox.parentNode && renderer.domElement.parentNode) renderer.domElement.parentNode.appendChild(tagBox);
+    const el = document.createElement('div'); el.className = 'ptag';
+    const b = document.createElement('b'); b.textContent = name; const sp = document.createElement('span');
+    el.append(b, sp); tagBox.appendChild(el);
+    return el;
+  }
+  function setTag(P) {
+    const sp = P.tag.lastChild;
+    sp.textContent = P.lvl >= 0 ? Phys.STATUS[P.lvl] : '';
+    P.tag.dataset.lvl = P.lvl;
+  }
+  function setZone(P, zone, lvl) {
+    if (!(zone in P.zl) || lvl <= P.zl[zone]) return;
+    P.zl[zone] = lvl; P.mats[zone].color.copy(HURT[clamp(lvl, 0, 4)]);
+  }
+  // a round (or a fragment) went through part of a person: a dark mark where it went in, and that part changes colour
+  function wound(grp, zone, lvl, x, y, z, shot) {
+    const P = people.get(grp); if (!P || P.rig.hidden) return;
+    const pt = new V3(x, y, z);
+    let best = null, bd = Infinity;
+    for (const sg of P.segs) {
+      if (sg.zone !== zone) continue;
+      const ab = sV.copy(sg.B).sub(sg.A), L2 = ab.lengthSq(), u = L2 > 0 ? clamp(sV2.copy(pt).sub(sg.A).dot(ab) / L2, 0, 1) : 0;
+      const q = sg.A.clone().addScaledVector(ab, u), d = pt.distanceTo(q) - sg.r;
+      if (d < bd) { bd = d; best = { q, r: sg.r }; }
+    }
+    const m = new THREE.Mesh(woundGeo, woundMat);
+    m.scale.setScalar(clamp(0.008 + 0.0035 * lvl, 0.006, 0.024) * (P.meta.s || 1));
+    if (best) { const n = pt.clone().sub(best.q); if (n.lengthSq() < 1e-10) n.set(0, 0, 1); m.position.copy(best.q).addScaledVector(n.normalize(), best.r * 0.97); }
+    else m.position.copy(pt);
+    m.userData.shot = shot; P.rig.g.add(m); P.wounds.push(m);
+    setZone(P, zone, lvl);
+  }
+  // the person's final state for this shot: every part at its level, the tag, and someone killed slumps or falls
+  function hurt(grp, lvl, zl, dir) {
+    const P = people.get(grp); if (!P) return;
+    for (const z of ZONES) setZone(P, z, zl && zl[z] || 0);
+    P.lvl = Math.max(P.lvl, lvl); setTag(P);
+    if (P.lvl >= 4 && !P.topple && P.fallA && !P.rig.moved && P.rig.state !== 'fly' && !P.rig.hidden) P.topple = { t: 0, sgn: dir < 0 ? 1 : -1, done: false };
+  }
+  function poseRig(P, k) {
+    const rig = P.rig, c = rig.c, a = P.topple.sgn * P.fallA * Math.PI / 180 * k;
+    rig.q.setFromAxisAngle(sV.set(0, 0, 1), a);
+    // pivot on the feet: pos = B - c - R(B - c)
+    const d = new V3(0, rig.bot - c.y, 0);
+    rig.pos.copy(d).sub(d.clone().applyQuaternion(rig.q));
+    rigMatrix(rig);
+  }
+  function stepPeople(dt) {
+    let busy = false;
+    for (const P of people.values()) {
+      const T = P.topple; if (!T || T.done) continue;
+      if (P.rig.state === 'fly' || P.rig.hidden) { T.done = true; continue; }
+      T.t += dt; const k = reduceM ? 1 : clamp(T.t / 1.3, 0, 1);
+      poseRig(P, k * k * (3 - 2 * k));
+      if (k >= 1) T.done = true; else busy = true;
+    }
+    return busy;
+  }
+  // a new shot starts: put everyone back to how they were before it (a replay must not stack its own marks twice)
+  function peopleStart(shot, before) {
+    for (const [grp, P] of people) {
+      P.wounds = P.wounds.filter(m => { if (m.userData.shot !== shot) return true; m.removeFromParent(); return false; });
+      const b = before && before[grp];
+      for (const z of ZONES) { P.zl[z] = 0; P.mats[z].color.copy(HURT[0]); }
+      P.lvl = -1;
+      if (b) { for (const z of ZONES) setZone(P, z, b.zl && b.zl[z] || 0); P.lvl = b.lvl; }
+      setTag(P);
+      if (P.topple && !(b && b.lvl >= 4) && !P.rig.moved) { P.topple = null; P.rig.q.identity(); P.rig.pos.set(0, 0, 0); rigMatrix(P.rig); }
+    }
+  }
+  function peopleReset() {
+    for (const P of people.values()) { for (const m of P.wounds) m.removeFromParent(); P.wounds = []; }
+    peopleStart(null, null);
+  }
+  function updateTags() {
+    if (!tagBox || !people.size) return;
+    const el = renderer.domElement, w = el.clientWidth, h = el.clientHeight, ox = el.offsetLeft, oy = el.offsetTop;
+    for (const P of people.values()) {
+      const t = P.tag;
+      tagV.copy(P.head).applyMatrix4(P.rig.M).project(camera);
+      if (P.rig.hidden || tagV.z > 1 || Math.abs(tagV.x) > 1.02 || Math.abs(tagV.y) > 1.02) { if (t.style.display !== 'none') t.style.display = 'none'; continue; }
+      if (t.style.display) t.style.display = '';
+      t.style.transform = `translate(${(ox + (tagV.x + 1) / 2 * w).toFixed(1)}px, ${(oy + (1 - tagV.y) / 2 * h).toFixed(1)}px) translate(-50%, -100%)`;
+    }
+  }
+  function peopleInfo() {
+    return [...people.values()].map(P => ({ name: P.meta.name, pose: P.meta.pose, lvl: P.lvl, zl: Object.assign({}, P.zl), wounds: P.wounds.length, toppled: !!P.topple, tag: P.tag.textContent, shown: P.tag.style.display !== 'none', head: P.head.clone().applyMatrix4(P.rig.M).toArray().map(v => +v.toFixed(3)) }));
+  }
   const CHAR = new THREE.Color('#1c1917');
   function stepRigs(dt) {
     let busy = false;
@@ -1107,7 +1319,7 @@ export function createView(canvas) {
       if (rig.state !== 'fly') continue;
       busy = true;
       // long arcs run faster (rig.ts), in small enough steps not to pass through anything
-      const T = dt * (rig.ts || 1), nSub = Math.min(10, Math.max(1, Math.ceil(rig.vel.length() * T / (S * 0.04))));
+      const T = dt * (env.manual ? 1 : rig.ts || 1), nSub = Math.min(10, Math.max(1, Math.ceil(rig.vel.length() * T / (S * 0.04))));
       for (let sub = 0; sub < nSub && rig.state === 'fly'; sub++) flyStep(rig, T / nSub, g, sm);
     }
     return busy;
@@ -1151,17 +1363,20 @@ export function createView(canvas) {
     }
   }
   function clearRubble() { FX.clearRubble(); }
-  function shake(a) { shakeAmt = Math.min(1.2, shakeAmt + a); }
+  function shake(a) { if (env.manual && env.F > 5) return; shakeAmt = Math.min(1.2, shakeAmt + a); }
   function clearFx() {
     FX.clear(); frags.count = 0; stGeo.setDrawRange(0, 0); shakeAmt = 0;
   }
   let fxLive = false;
   function setLive(on) { fxLive = !!on; }
-  function stepFx(dt) {
-    let alive = FX.step(dt);
-    if (stepRigs(dt)) alive = true;
-    if (updateHeat(performance.now())) alive = true;
-    if (shakeAmt > 0) { shakeAmt = Math.max(0, shakeAmt - dt * 2.4); alive = true; }
+  function stepFx(dV, dS) {
+    let alive = FX.step(dV, dS);
+    if (stepRigs(dV)) alive = true;
+    if (stepPeople(dV)) alive = true;
+    hclk += dV * 1000;
+    if (updateHeat(hclk)) alive = true;
+    if (stepGrow(dV, dS)) alive = true;
+    if (shakeAmt > 0) { shakeAmt = Math.max(0, shakeAmt - dS * 2.4); alive = true; }
     return alive;
   }
 
@@ -1198,20 +1413,38 @@ export function createView(canvas) {
     camera.position.copy(controls.target).addScaledVector(off.normalize(), nd);
     if (controls.maxDistance > S * 8 && nd < S * 8) controls.maxDistance = S * 8;
   }
-  function wideCam(e, rf) {
-    const dist = rf * 4.2;
-    if (wide && wide.dist >= dist) return;
-    const tgt = new V3(e.x, (floor.visible ? Math.max(e.y, floorY) : e.y) + rf * 0.9, e.z || 0);
-    const off = camera.position.clone().sub(controls.target).normalize();
-    off.y = Math.max(off.y, 0.22); off.normalize();
-    wide = { dist, tgt, e: { x: e.x, y: e.y, z: e.z || 0 }, rf, t0: performance.now(), p2: false };
-    controls.maxDistance = Math.max(S * 8, dist * 1.6);
+  // a fireball bigger than the scene: the camera backs off as it grows (on the same clock), keeping all of it in frame,
+  // then settles on what is left once it has cooled
+  function wideCam(B) {
+    if (wide && wide.B.rf >= B.rf && !wide.B.dead) return;
+    const off = camera.position.clone().sub(controls.target);
+    const d0 = off.length(); off.normalize(); off.y = Math.max(off.y, 0.22); off.normalize();
+    wide = { B, off, d0, dist: d0, e: { x: B.x, y: B.y0, z: B.z }, rf: B.rf, p2: false };
+    tween = null;
+  }
+  function wideFit(dist) {
+    controls.maxDistance = Math.max(controls.maxDistance, S * 8, dist * 1.6);
     if (camera.far < dist * 8) { camera.far = dist * 8; camera.updateProjectionMatrix(); }
-    tween = { t: 0, dur: 0.85, p0: camera.position.clone(), t0: controls.target.clone(), p1: tgt.clone().addScaledVector(off, dist), t1: tgt };
     if (scene.fog) {
       if (!fogBase) fogBase = [scene.fog.near, scene.fog.far];
       scene.fog.near = Math.max(fogBase[0], dist * 0.9); scene.fog.far = Math.max(fogBase[1], dist * 4);
     }
+    if (floor.visible && dist * 7 > floor.scale.x) { const fsz = dist * 9; floor.scale.set(fsz, fsz, 1); gridTex.repeat.set(fsz / floorTile, fsz / floorTile); }
+  }
+  const tmpW = new V3();
+  function wideStep(dt) {
+    // the camera backs off with the fireball up to 200 km; past that (a 1e100 m/s shot makes one 1e63 m wide) the numbers stop
+    // fitting in the GPU's 32-bit floats and the view matrix turns to NaN
+    const B = wide.B, Rv = clamp(isFinite(B.Rv) ? B.Rv : 2e5, S * 0.02, 2e5);
+    const want = Math.max(wide.d0, Rv * 4.2), k = 1 - Math.exp(-dt * 6);
+    const by = clamp(isFinite(B.y) ? B.y : B.y0, B.y0, B.y0 + Rv * 2); // a rising fireball, but not off into space after it
+    const tgt = tmpW.set(B.x, (floor.visible ? Math.max(by, floorY) : by) + Rv * 0.9, B.z);
+    const moving = want > wide.dist * 1.001 || controls.target.distanceTo(tgt) > S * 1e-3;
+    if (want > wide.dist) wide.dist += (want - wide.dist) * k;
+    controls.target.lerp(tgt, 1 - Math.exp(-dt * 5));
+    camera.position.copy(controls.target).addScaledVector(wide.off, wide.dist);
+    wideFit(wide.dist);
+    return moving;
   }
   function resetFollow() {
     userTook = false; wide = null;
@@ -1243,9 +1476,16 @@ export function createView(canvas) {
     const w = Math.max(50, canvas.clientWidth), h = Math.max(50, canvas.clientHeight);
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
-  function frame(dt) {
+  // tc: {auto, F, paused}. Auto: the particle systems run on screen time (their own built-in slow motion). Manual:
+  // everything runs on one clock F times slower than real time, the view-time systems included (view time = real / sm).
+  const TC0 = { auto: true, F: 1, paused: false };
+  function frame(dt, tc) {
+    tc = tc || TC0;
+    const dS = tc.paused ? 0 : dt;
+    env.manual = !tc.auto; env.F = Math.max(tc.F || 1, 1);
+    const dV = tc.auto ? dS : dS / env.F / smOf();
     let busy = false;
-    if (wide && !wide.p2 && !userTook && performance.now() - wide.t0 > 2600) {
+    if (wide && !wide.p2 && !userTook && (wide.B.dead || wide.B.cool >= 0.65)) {
       wide.p2 = true;
       const gy = floor.visible ? floorY : wide.e.y;
       const tgt = new V3((wide.e.x + center.x) / 2, gy + Math.min(wide.rf * 0.25, S * 0.6), (wide.e.z + 0) / 2);
@@ -1259,9 +1499,14 @@ export function createView(canvas) {
       if (f >= 1) tween = null;
       busy = true;
     }
-    if (stepFx(dt)) busy = true;
+    if (wide && !wide.p2 && !userTook && wideStep(dt)) busy = true;
+    if (stepFx(dV, dS) && !tc.paused) busy = true;
+    if (growing.size && lastProg) updateDamage(lastProg);
     if (controls.update()) busy = true;
+    // keep depth precision with the camera far out (a blast cam kilometres away would z-fight the floor)
+    if (T) { const nn = Math.max(0.0005, S * 0.0015, camera.position.distanceTo(controls.target) * 0.0025); if (Math.abs(nn - camera.near) > camera.near * 0.08) { camera.near = nn; camera.updateProjectionMatrix(); } }
     if (shakeAmt > 0) { shakeOff.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(S * 0.012 * shakeAmt * shakeAmt); camera.position.add(shakeOff); }
+    updateTags();
     renderer.render(scene, camera);
     if (warmG) { scene.remove(warmG); warmG = null; }
     if (shakeAmt > 0) camera.position.sub(shakeOff);
@@ -1272,7 +1517,7 @@ export function createView(canvas) {
     renderer, camera, controls, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
     setPaths, pathTo, clearPaths, setFrags, burst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, resize, frame,
     camInfo: () => ({ pos: camera.position.toArray().map(v => +v.toFixed(2)), tgt: controls.target.toArray().map(v => +v.toFixed(2)), wide: wide ? +wide.dist.toFixed(1) : 0, S: +S.toFixed(2), fog: scene.fog ? [+scene.fog.near.toFixed(1), +scene.fog.far.toFixed(1)] : null, live: fxLive, took: userTook }),
-    trail, explode, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
-    get S() { return S; }, get cutOn() { return cutOn; }, get cutZ() { return cutZ; },
+    blasts: () => FX.blasts(), wound, hurt, peopleStart, peopleReset, peopleInfo, trail, explode, ejecta, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
+    get S() { return S; }, get sm() { return smOf(); }, get cutOn() { return cutOn; }, get cutZ() { return cutZ; },
   };
 }

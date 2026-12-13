@@ -46,6 +46,7 @@
   // fluids & soft
   M('water', 'Water', 1000, 0.3, 0, 'fluid', '#2f7fc9', { blast: { p0: 1e9, k: 0 } });
   M('gel', 'Ballistic gel', 1060, 1.2, 0.4, 'soft', '#e8c36a', { soft: true, blast: { p0: 300, k: 2 } });
+  M('tissue', 'Body', 1060, 1.2, 0.4, 'soft', '#e0b14a', { soft: true, body: true, blast: { p0: 300, k: 2 } });
   M('clay', 'Backing clay', 1500, 6, 1, 'soft', '#8f7a5a', { soft: true, blast: { p0: 400, k: 2 } });
   M('foam', 'Foam', 40, 0.4, 0.15, 'soft', '#e6dc9c', { soft: true, blast: { p0: 6, k: 0.1 } });
   M('snow', 'Packed snow', 400, 1.5, 0.2, 'soil', '#eef4fb', { soft: true, breachK: 0.05 });
@@ -197,7 +198,7 @@
   function flatten(list, out) { for (const x of list) { if (!x) continue; if (Array.isArray(x)) flatten(x, out); else out.push(x); } return out; }
 
   function compileMap(def) {
-    const raw = flatten(def.parts || [], []);
+    const raw = withPeople(def, flatten(def.parts || [], []));
     const parts = [];
     for (const r of raw) {
       const m = MAT[r.m];
@@ -235,7 +236,7 @@
     return w;
   }
 
-  function resetDamage(w) { for (const p of w.parts) { p.holes = []; p.chans = []; p.cracks = []; p.marks = []; p.heat = []; p.spent = null; p.gone = false; p.melted = false; } w.shots = 0; }
+  function resetDamage(w) { for (const p of w.parts) { p.holes = []; p.chans = []; p.cracks = []; p.marks = []; p.heat = []; p.spent = null; p.gone = false; p.melted = false; } for (const G of w.groups || []) G.inj = null; w.shots = 0; }
 
   // ---------- contents ----------
   const PERSON = /officer|soldier|pilot|passenger|person|driver|hiker|hunter|camper|sniper|defender|legionary|angler|glaciologist|mannequin|crew|helmet/i;
@@ -253,15 +254,15 @@
     let cur = null;
     for (const p of w.parts) {
       if (!p.content) { cur = null; continue; }
-      const b = p.bbox;
-      if (cur && cur.side === p.side && b[0] <= cur.bbox[2] + eps && b[2] >= cur.bbox[0] - eps && b[1] <= cur.bbox[3] + eps && b[3] >= cur.bbox[1] - eps) {
+      const b = p.bbox, who = p.raw.who || null;
+      if (cur && cur.who === who && cur.side === p.side && (who || (b[0] <= cur.bbox[2] + eps && b[2] >= cur.bbox[0] - eps && b[1] <= cur.bbox[3] + eps && b[3] >= cur.bbox[1] - eps))) {
         cur.parts.push(p); cur.bbox = [Math.min(cur.bbox[0], b[0]), Math.min(cur.bbox[1], b[1]), Math.max(cur.bbox[2], b[2]), Math.max(cur.bbox[3], b[3])];
-      } else { cur = { i: groups.length, parts: [p], bbox: b.slice(), label: p.label, side: p.side }; groups.push(cur); }
+      } else { cur = { i: groups.length, parts: [p], bbox: b.slice(), label: who ? p.raw.person.name : p.label, side: p.side, who, person: who ? p.raw.person : null }; groups.push(cur); }
     }
     for (const G of groups) {
       const inGoal = g && G.parts.some(p => !(p.bbox[2] < g.x || p.bbox[0] > g.x + g.w || p.bbox[3] < g.y || p.bbox[1] > g.y + g.h));
       G.scenery = G.side || !inGoal;
-      G.zw = G.scenery ? w.depth * 0.3 : PERSON.test(G.label) ? Math.min(0.45, w.depth * 0.6) : w.depth * 0.6;
+      G.zw = G.person ? 0.42 * G.person.s : G.scenery ? w.depth * 0.3 : PERSON.test(G.label) ? Math.min(0.45, w.depth * 0.6) : w.depth * 0.6;
       G.zc = G.scenery ? (G.i % 2 ? -1 : 1) * w.depth * 0.33 : 0;
       let fuel = 0, ammo = 0;
       for (const p of G.parts) {
@@ -275,6 +276,363 @@
     }
     w.groups = groups;
   }
+  // ---------- people ----------
+  // A person is a body in 3D: capsules on a skeleton, in one of a few poses. The section the physics works in is the
+  // body's silhouette on the cutting plane, split into zones (head, chest, belly, arms, legs), all of it tissue.
+  // Pose coordinates: fwd (the way they face), up, lat (to their side); metres for a 1.76 m adult, feet (or, for the
+  // seated poses 'pilot' and 'recline', the seat) at the origin.
+  // segs: [fwdA, upA, latA, fwdB, upB, latB, radius, zone, mirrored (a left and a right one), width factor]
+  const LIMBS = (foot, shin, thigh, upper, fore) => [
+    [...foot, 0.04, 'leg', 1, 1], [...shin, 0.055, 'leg', 1, 1], [...thigh, 0.075, 'leg', 1, 1],
+    [...upper, 0.05, 'arm', 1, 1], [...fore, 0.042, 'arm', 1, 1]];
+  const TRUNK = (abd, chest, neck) => [[...abd, 0.115, 'abdomen', 0, 1.3], [...chest, 0.125, 'chest', 0, 1.4], [...neck, 0.055, 'head', 0, 1]];
+  const POSES = {
+    stand: { head: [0.015, 1.635, 0.105], segs: [
+      ...LIMBS([-0.02, 0.04, 0.1, 0.15, 0.035, 0.1], [0.02, 0.46, 0.1, 0, 0.09, 0.1], [0, 0.86, 0.1, 0.02, 0.48, 0.1], [0, 1.39, 0.215, 0.02, 1.12, 0.225], [0.02, 1.11, 0.225, 0.07, 0.87, 0.22]),
+      ...TRUNK([0, 0.9, 0, 0, 1.07, 0], [0, 1.16, 0, 0, 1.37, 0], [0.005, 1.47, 0, 0.01, 1.55, 0])] },
+    sit: { head: [0.02, 1.2, 0.105], segs: [
+      ...LIMBS([0.43, 0.04, 0.1, 0.6, 0.035, 0.1], [0.44, 0.5, 0.1, 0.46, 0.1, 0.1], [0, 0.5, 0.1, 0.42, 0.52, 0.1], [0, 0.97, 0.215, 0.16, 0.76, 0.215], [0.17, 0.75, 0.2, 0.42, 0.8, 0.17]),
+      ...TRUNK([0, 0.5, 0, 0.02, 0.66, 0], [0, 0.74, 0, 0, 0.95, 0], [0.01, 1.04, 0, 0.015, 1.11, 0])] },
+    sitlow: { head: [0.02, 1.03, 0.105], segs: [
+      ...LIMBS([0.42, 0.04, 0.1, 0.6, 0.035, 0.1], [0.4, 0.44, 0.1, 0.45, 0.08, 0.1], [0, 0.33, 0.1, 0.38, 0.45, 0.1], [0, 0.8, 0.215, 0.14, 0.6, 0.215], [0.15, 0.59, 0.2, 0.36, 0.62, 0.17]),
+      ...TRUNK([0, 0.33, 0, 0.02, 0.49, 0], [0, 0.57, 0, 0, 0.78, 0], [0.01, 0.87, 0, 0.015, 0.94, 0])] },
+    pilot: { head: [0.02, 0.82, 0.105], segs: [
+      ...LIMBS([0.66, -0.15, 0.1, 0.8, -0.11, 0.1], [0.44, 0.16, 0.1, 0.66, -0.12, 0.1], [0, 0.12, 0.1, 0.42, 0.16, 0.1], [0, 0.59, 0.2, 0.14, 0.38, 0.2], [0.15, 0.37, 0.19, 0.38, 0.36, 0.12]),
+      ...TRUNK([0, 0.12, 0, 0.02, 0.28, 0], [0, 0.36, 0, 0, 0.57, 0], [0.01, 0.66, 0, 0.015, 0.73, 0])] },
+    recline: { head: [-0.26, 0.76, 0.105], segs: [
+      ...LIMBS([0.86, 0.18, 0.1, 0.88, 0.34, 0.1], [0.44, 0.22, 0.1, 0.84, 0.18, 0.1], [0, 0.1, 0.1, 0.42, 0.22, 0.1], [-0.18, 0.52, 0.19, -0.02, 0.36, 0.19], [0, 0.35, 0.18, 0.22, 0.46, 0.14]),
+      ...TRUNK([0, 0.12, 0, -0.06, 0.28, 0], [-0.08, 0.34, 0, -0.2, 0.53, 0], [-0.24, 0.6, 0, -0.26, 0.66, 0])] },
+    kneel: { head: [0.03, 1.22, 0.105], segs: [
+      ...LIMBS([-0.35, 0.04, 0.1, -0.44, 0.05, 0.1], [0.05, 0.07, 0.1, -0.34, 0.06, 0.1], [0, 0.5, 0.1, 0.06, 0.12, 0.1], [0, 0.99, 0.215, 0.12, 0.77, 0.215], [0.13, 0.76, 0.2, 0.32, 0.88, 0.15]),
+      ...TRUNK([0, 0.52, 0, 0, 0.68, 0], [0, 0.76, 0, 0.01, 0.97, 0], [0.015, 1.06, 0, 0.02, 1.13, 0])] },
+    crouch: { head: [0.14, 1.09, 0.105], segs: [
+      ...LIMBS([0.02, 0.04, 0.11, 0.18, 0.035, 0.11], [0.12, 0.5, 0.11, 0.03, 0.09, 0.11], [-0.2, 0.42, 0.11, 0.12, 0.52, 0.11], [0.02, 0.86, 0.215, 0.14, 0.64, 0.2], [0.15, 0.63, 0.18, 0.38, 0.74, 0.12]),
+      ...TRUNK([-0.2, 0.45, 0, -0.12, 0.62, 0], [-0.08, 0.68, 0, 0.04, 0.87, 0], [0.08, 0.95, 0, 0.11, 1.0, 0])] },
+    prone: { head: [0.74, 0.2, 0.105], segs: [
+      ...LIMBS([-1.0, 0.06, 0.12, -1.04, 0.19, 0.12], [-0.6, 0.08, 0.12, -0.98, 0.07, 0.12], [-0.18, 0.11, 0.1, -0.58, 0.09, 0.12], [0.46, 0.17, 0.23, 0.62, 0.06, 0.23], [0.63, 0.06, 0.23, 0.88, 0.08, 0.2]),
+      ...TRUNK([-0.12, 0.13, 0, 0.08, 0.14, 0], [0.18, 0.15, 0, 0.48, 0.16, 0], [0.58, 0.17, 0, 0.64, 0.19, 0])] },
+  };
+  // where a pose point lands in the world: [x, y, depth offset from the body's middle]
+  function bodyXf(o) {
+    const pz = POSES[o.pose] || POSES.stand, s = o.s || 1, f = o.f || 1, a = (o.rot || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), front = o.view === 'front';
+    return (fw, up, lat) => {
+      const lx = front ? lat : f * fw, lz = front ? f * fw : lat;
+      return [o.x + s * (lx * c - up * sn), o.y + s * (lx * sn + up * c), s * lz];
+    };
+  }
+  // anchor: {x, y} is the pose's origin; or head: [x, y] puts the middle of the head there
+  function bodyAt(o) {
+    if (o.head) { const X = bodyXf(Object.assign({}, o, { x: 0, y: 0 })), pz = POSES[o.pose] || POSES.stand, h = X(pz.head[0], pz.head[1], 0); o = Object.assign({}, o, { x: o.head[0] - h[0], y: o.head[1] - h[1] }); }
+    return o;
+  }
+  function bodyBox(o) {
+    const X = bodyXf(o), pz = POSES[o.pose] || POSES.stand, b = [Infinity, Infinity, -Infinity, -Infinity], s = o.s || 1;
+    const add = (q, r) => { b[0] = Math.min(b[0], q[0] - r); b[1] = Math.min(b[1], q[1] - r); b[2] = Math.max(b[2], q[0] + r); b[3] = Math.max(b[3], q[1] + r); };
+    for (const g of pz.segs) for (const m of g[8] ? [1, -1] : [1]) { add(X(g[0], g[1], g[2] * m), g[6] * s * (o.view === 'front' ? g[9] : 1)); add(X(g[3], g[4], g[5] * m), g[6] * s * (o.view === 'front' ? g[9] : 1)); }
+    add(X(pz.head[0], pz.head[1], 0), pz.head[2] * s);
+    return b;
+  }
+  function capsulePoly(ax, ay, bx, by, r, n) {
+    const a = Math.atan2(by - ay, bx - ax), pts = [];
+    for (let i = 0; i <= n; i++) { const t = a + Math.PI / 2 + Math.PI * i / n; pts.push([ax + Math.cos(t) * r, ay + Math.sin(t) * r]); }
+    for (let i = 0; i <= n; i++) { const t = a - Math.PI / 2 + Math.PI * i / n; pts.push([bx + Math.cos(t) * r, by + Math.sin(t) * r]); }
+    return pts;
+  }
+  // o: {name, id, pose, view ('side' or 'front'), f, s, rot (deg), x, y | head, gear: {helmet: material}}
+  // The section holds the body's silhouette: limbs first, so where they overlap the trunk the trunk counts.
+  function personParts(o) {
+    o = bodyAt(o);
+    const pz = POSES[o.pose] || POSES.stand, s = o.s || 1, X = bodyXf(o), front = o.view === 'front';
+    const meta = { name: o.name, id: o.id, pose: o.pose in POSES ? o.pose : 'stand', view: front ? 'front' : 'side', s, f: o.f || 1, rot: o.rot || 0, x: o.x, y: o.y, gear: o.gear || null };
+    const base = { m: 'tissue', label: o.name, ghost: true, who: o.id, zw: (front ? 0.5 : 0.42) * s, person: meta };
+    const out = [];
+    const order = ['leg', 'arm', 'abdomen', 'chest', 'head'];
+    for (const zn of order) for (const g of pz.segs) {
+      if (g[7] !== zn) continue;
+      for (const m of g[8] ? (front ? [1, -1] : [1]) : [1]) {
+        const A = X(g[0], g[1], g[2] * m), B = X(g[3], g[4], g[5] * m), r = g[6] * s * (front ? g[9] : 1);
+        out.push(Object.assign({}, base, { zone: zn, poly: capsulePoly(A[0], A[1], B[0], B[1], r, 5) }));
+      }
+    }
+    const H = X(pz.head[0], pz.head[1], 0), hr = pz.head[2] * s;
+    if (o.gear && o.gear.helmet) out.push(Object.assign({}, base, { m: o.gear.helmet, zone: 'gear', label: o.name + "'s helmet", c: [H[0], H[1] + hr * 0.12, hr + 0.014 * s], n: 18 }));
+    out.push(Object.assign({}, base, { zone: 'head', c: [H[0], H[1], hr], n: 16 }));
+    return out;
+  }
+  const HUMAN = /crew|cabin|\bcab\b|cockpit|pilot|driver|seat|room|hallway|bedroom|garage|flat|living|shop|kitchen|fighting|compound|hiding|hide|trench|shelter|cave|boat|defender|bailey|hangar|machinery|quarters|interior|module|position|troop|turret|inside the mountain|under the bed|behind the island|behind the wall/i;
+  const OLDP = /officer|soldier|pilot|passenger|person|driver|hiker|hunter|camper|sniper|defender|legionary|angler|glaciologist|crew|helmet/i;
+  const rawPoly = r => r.poly ? r.poly : r.r ? rectPoly(r.r, r.rot) : r.c ? circlePoly(r.c[0], r.c[1], r.c[2], r.n) : null;
+  const boxOf = pl => { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const q of pl) { b[0] = Math.min(b[0], q[0]); b[1] = Math.min(b[1], q[1]); b[2] = Math.max(b[2], q[0]); b[3] = Math.max(b[3], q[1]); } return b; };
+  const boxHit = (a, b, e) => a[0] <= b[2] + (e || 0) && a[2] >= b[0] - (e || 0) && a[1] <= b[3] + (e || 0) && a[3] >= b[1] - (e || 0);
+  function segX(a, b, c, d) {
+    const d1 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), d2 = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
+    const d3 = (d[0] - c[0]) * (a[1] - c[1]) - (d[1] - c[1]) * (a[0] - c[0]), d4 = (d[0] - c[0]) * (b[1] - c[1]) - (d[1] - c[1]) * (b[0] - c[0]);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  }
+  function polysClash(A, B) {
+    for (const q of A) if (pip(B, q[0], q[1])) return true;
+    for (const q of B) if (pip(A, q[0], q[1])) return true;
+    for (let i = 0; i < A.length; i++) for (let j = 0; j < B.length; j++) if (segX(A[i], A[(i + 1) % A.length], B[j], B[(j + 1) % B.length])) return true;
+    return false;
+  }
+  function clashes(parts, solids) {
+    for (const p of parts) {
+      const pl = rawPoly(p), b = boxOf(pl);
+      for (const s of solids) {
+        if (!boxHit(b, s.b, 0.004) || !polysClash(pl, s.pl)) continue;
+        if (s.carve && s.carve.some(g => pl.every(q => pip(g, q[0], q[1])))) continue; // inside air cut out of it later
+        return true;
+      }
+    }
+    return false;
+  }
+  function namesFor(def, L) {
+    const c = def.cat;
+    if (/turret/i.test(L)) return ['Gunner', 'Commander', 'Loader'];
+    if (/crew compartment/i.test(L)) return ['Driver', 'Gunner', 'Commander'];
+    if (/fighting/i.test(L)) return ['Gunner', 'Commander', 'Loader'];
+    if (/troop/i.test(L)) return ['Soldier', 'Soldier', 'Soldier'];
+    if (c === 'Air & space' && /crew|cabin|module|quarters|interior/i.test(L)) return ['Astronaut', 'Astronaut', 'Astronaut'];
+    if (/pilot|cockpit/i.test(L)) return ['Pilot', 'Co-pilot', 'Crew'];
+    if (/hangar|machinery/i.test(L)) return ['Sailor', 'Sailor', 'Sailor'];
+    if (c === 'Cars & trucks' || c === 'Military vehicles') return ['Driver', 'Passenger', 'Passenger'];
+    if (c === 'Fortifications' || /position|compound|bailey|defender/i.test(L)) return ['Soldier', 'Soldier', 'Soldier'];
+    if (/room|hallway|bedroom|garage|flat|living|kitchen|shop|cabin|under the bed|island/i.test(L)) return ['Resident', 'Resident', 'Resident'];
+    return ['Person', 'Person', 'Person'];
+  }
+  function posesFor(def, L) {
+    if (/under the bed/i.test(L)) return ['prone'];
+    if (/hangar|machinery/i.test(L)) return ['stand', 'kneel'];
+    if (def.cat === 'Air & space' && /module|quarters|interior/i.test(L)) return ['stand', 'sit', 'kneel'];
+    if (def.cat === 'Cars & trucks' || def.cat === 'Military vehicles' || def.cat === 'Air & space') return ['sit', 'recline', 'kneel', 'prone'];
+    if (/hiding|hide|trench|shelter|cave|island|behind the wall|position/i.test(L)) return ['kneel', 'sit', 'prone'];
+    return ['stand', 'kneel', 'sit', 'prone'];
+  }
+  // a body whose box (scaled, mirrored) has its bottom at y and its middle at cx
+  function placeAt(name, id, pose, s, f, cx, y, gear) {
+    const b = bodyBox({ pose, s, f, x: 0, y: 0 });
+    return personParts({ name, id, pose, s, f, gear, x: cx - (b[0] + b[2]) / 2, y: y - b[1] + 0.001 });
+  }
+  const SEAT = /^((driver|passenger|front|rear|crew|commander|gunner|loader)\s+)?seat( cushion)?$|^rear seat cushion$/i;
+  // find room for a crew in a space meant for people: on the floor (or in the seats) inside the goal, not overlapping
+  // anything solid. Seats seen end-on (a narrow block: the section cuts across the vehicle) get someone sitting in
+  // them facing out of the section; elsewhere people stand, sit, kneel or lie as the space allows.
+  function autoCrew(def, raw, n0) {
+    const g = def.goal, found = [], solids = [], floors = [], V = def.view;
+    let n = n0;
+    if (V && V[3] - V[1] < 1.2) return found; // a close-up of a few centimetres of armour: nobody fits in the picture
+    const gas = [];
+    raw.forEach((r, i) => { const m = MAT[r.m]; if (m && m.gas && !r.ghost) { const pl = rawPoly(r); if (pl) gas.push({ i, pl }); } });
+    for (let i = 0; i < raw.length; i++) {
+      const r = raw[i], m = MAT[r.m];
+      if (!m || m.gas || r.side) continue;
+      const pl = rawPoly(r); if (!pl) continue;
+      const b = boxOf(pl);
+      if ((!r.ghost || /floor|deck|walkway|platform|rug|carpet|\bmat\b/i.test(r.label || '')) && (r.bg || b[2] - b[0] >= 0.3)) floors.push(b);
+      if (r.bg || SEAT.test(r.label || '') || /cushion|bench|seat (frame|strut|rail)/i.test(r.label || '')) continue;
+      solids.push({ pl, b, ghost: !!r.ghost, carve: gas.filter(q => q.i > i).map(q => q.pl) });
+    }
+    const floorAt = (x0, x1, top) => { let y = -Infinity; for (const b of floors) if (b[0] <= x1 && b[2] >= x0 && b[3] <= top + 1e-6 && b[3] > y) y = b[3]; return y; };
+    const crewy = /crew|troop|turret|fighting|hangar|machinery|quarters|compound|position|room|bailey|module|cabin|cab\b/i.test(g.label);
+    const names = namesFor(def, g.label);
+    const take = parts => { found.push(parts); n++; for (const p of parts) { const pl = rawPoly(p); solids.push({ pl, b: boxOf(pl), ghost: true }); } };
+    // 1. seats
+    const seats = raw.filter(r => SEAT.test(r.label || '')).map(r => ({ r, b: boxOf(rawPoly(r)) })).filter(q => boxHit(q.b, [g.x, g.y, g.x + g.w, g.y + g.h], 0.05)).sort((p, q) => p.b[0] - q.b[0]);
+    for (const q of seats) {
+      if (found.length >= 3) break;
+      const bw = q.b[2] - q.b[0], bh = q.b[3] - q.b[1], cx = (q.b[0] + q.b[2]) / 2;
+      // seen end-on the block is the seat back, from the cushion up: thighs on the cushion, feet on the floor
+      const fl = floorAt(q.b[0], q.b[2], q.b[1] - 0.1), hTh = isFinite(fl) ? q.b[1] - fl : 0.43;
+      const pose = hTh >= 0.34 ? 'sit' : hTh >= 0.2 ? 'sitlow' : 'pilot', th = pose === 'sit' ? 0.425 : pose === 'sitlow' ? 0.255 : 0;
+      let parts = null;
+      for (const s of [1, 0.92, 0.85]) {
+        if (bw < 0.7 && bh > 0.3) parts = personParts({ name: names[found.length], id: 'p' + n, pose, view: 'front', f: 1, s, x: cx, y: q.b[1] - th * s + 0.004 });
+        else { const b = bodyBox({ pose: 'sit', s, f: -1, x: 0, y: 0 }); parts = personParts({ name: names[found.length], id: 'p' + n, pose: 'sit', f: -1, s, x: cx - (b[0] + b[2]) / 2 + 0.12 * s, y: q.b[3] - 0.425 * s }); }
+        if (!clashes(parts, solids)) break;
+        parts = null;
+      }
+      if (parts) take(parts);
+    }
+    if (found.length) return found;
+    // 2. on the floor
+    const k = crewy ? clamp(Math.floor(g.w / 0.85), 1, 3) : 1, poses = posesFor(def, g.label);
+    for (let i = 0; i < k; i++) {
+      const slot = g.x + g.w * (i + 0.5) / k, half = g.w / k / 2;
+      let best = null;
+      for (const pose of poses) {
+        for (const s of [1, 0.92, 0.85]) {
+          const pb = bodyBox({ pose, s, f: -1, x: 0, y: 0 });
+          if (pb[2] - pb[0] > (pose === 'prone' ? g.w * 1.1 : Math.max(g.w / k * 1.25, 0.6))) continue;
+          for (const off of [0, -0.3, 0.3, -0.6, 0.6, -0.85, 0.85]) {
+            const cx = slot + off * half;
+            let feet = floorAt(cx - 0.12, cx + 0.12, g.y + 0.3);
+            if (!isFinite(feet) || feet < g.y - 3) feet = g.y >= 0 && g.y <= 1.2 ? 0 : g.y; // the floor below the picture
+            const parts = personParts({ name: names[i], id: 'p' + n, pose, s, f: -1, x: cx - (pb[0] + pb[2]) / 2, y: feet - pb[1] + 0.001 });
+            if (clashes(parts, solids)) continue;
+            const hd = parts.find(q => q.zone === 'head'), hb = hd ? boxOf(rawPoly(hd)) : null;
+            if (hb && ((hb[0] + hb[2]) / 2 < g.x || (hb[0] + hb[2]) / 2 > g.x + g.w || (hb[1] + hb[3]) / 2 < g.y || (hb[1] + hb[3]) / 2 > g.y + g.h + 0.15)) continue;
+            best = parts; break;
+          }
+          if (best) break;
+        }
+        if (best) break;
+      }
+      if (best) take(best);
+    }
+    return found;
+  }
+  // The people in a map: the old stand-in figures (made of boxes and circles) become bodies, and a space meant for
+  // people (a crew compartment, a cabin, a room) with nobody in it gets its crew. A map can list its own (people: [...])
+  // or have none (people: false).
+  function withPeople(def, raw) {
+    if (def.people === false) return raw;
+    let out = raw.slice(), n = 0;
+    const g = def.goal, found = [];
+    if (Array.isArray(def.people)) {
+      for (const q of def.people) found.push(personParts(Object.assign({ f: -1 }, q, { id: 'p' + n++ })));
+    } else {
+      const old = new Map();
+      for (const r of raw) if (r.ghost && OLDP.test(r.label || '') && !/seat|mannequin/i.test(r.label || '')) { if (!old.has(r.label)) old.set(r.label, []); old.get(r.label).push(r); }
+      const helmets = old.get('Helmet') || []; old.delete('Helmet');
+      const drop = new Set();
+      for (const [name, rs] of old) {
+        let b = [Infinity, Infinity, -Infinity, -Infinity], head = null, gear = null;
+        for (const r of rs) { const bb = boxOf(rawPoly(r)); b = [Math.min(b[0], bb[0]), Math.min(b[1], bb[1]), Math.max(b[2], bb[2]), Math.max(b[3], bb[3])]; if (r.c && (!head || r.c[1] > head[1])) head = r.c; drop.add(r); }
+        for (const h of helmets) { const hb = boxOf(rawPoly(h)); if (boxHit(hb, b, 0.05)) { gear = { helmet: h.m }; drop.add(h); b = [Math.min(b[0], hb[0]), b[1], Math.max(b[2], hb[2]), Math.max(b[3], hb[3])]; if (!head || h.c) head = h.c || head; } }
+        const bw = b[2] - b[0], bh = b[3] - b[1], cx = (b[0] + b[2]) / 2;
+        const seat = raw.some(r => r.ghost && /seat/i.test(r.label || '') && boxHit(boxOf(rawPoly(r)), b, 0.02));
+        let pose, s;
+        if (bh >= 1.35) { pose = 'stand'; s = bh / 1.76; }
+        else if (bw > bh * 1.6 && bh < 0.7) { pose = 'prone'; s = bw / 1.95; }
+        else if (seat) { pose = 'sit'; s = bh / 1.3; }
+        else { pose = 'kneel'; s = bh / 1.32; }
+        s = clamp(s, 0.8, 1.08);
+        const f = pose === 'prone' && head ? (head[0] >= cx ? 1 : -1) : -1;
+        found.push(placeAt(name, 'p' + n++, pose, s, f, cx, b[1], gear));
+      }
+      out = out.filter(r => !drop.has(r));
+      if (!found.length && g && HUMAN.test(g.label)) found.push(...autoCrew(def, out, n));
+    }
+    // the same name twice: number them
+    const cnt = {};
+    for (const ps of found) cnt[ps[0].person.name] = (cnt[ps[0].person.name] || 0) + 1;
+    const seen = {};
+    for (const ps of found) {
+      const nm = ps[0].person.name;
+      if (cnt[nm] < 2) continue;
+      const k = seen[nm] = (seen[nm] || 0) + 1, nn = `${nm} ${k}`;
+      for (const p of ps) { p.label = p.zone === 'gear' ? nn + "'s helmet" : nn; p.person = ps[0].person; }
+      ps[0].person.name = nn;
+    }
+    for (const ps of found) for (const p of ps) out.push(p);
+    return out;
+  }
+
+  // ---------- injuries ----------
+  const BODY = ['head', 'chest', 'abdomen', 'arm', 'leg'];
+  const STATUS = ['Unhurt', 'Lightly hurt', 'Injured', 'Critical', 'Killed'];
+  // energy a body zone soaks up (J) for a light wound, a serious one, a critical one, a fatal one
+  const ZT = { head: [1, 5, 20, 80], chest: [5, 60, 400, 1500], abdomen: [5, 80, 500, 2000], arm: [5, 150, 1500, 5000], leg: [5, 150, 1500, 6000] };
+  const lvlOf = (x, th) => x >= th[3] ? 4 : x >= th[2] ? 3 : x >= th[1] ? 2 : x >= th[0] ? 1 : 0;
+  // side-on blast (kPa): burst eardrums, lung injury, severe lung injury, likely fatal. A longer blast (a bigger charge)
+  // does the same harm at a lower pressure.
+  const blastTh = W => W < 50 ? [35, 100, 250, 700] : W < 5000 ? [35, 90, 180, 450] : [35, 80, 140, 300];
+  const THROW = [3, 7, 14, 22]; // m/s: knocked down, hurt landing, badly hurt, fatal
+  const BURN = [40e3, 120e3, 300e3, 800e3]; // J/m2 on bare skin: reddened, blistered, deep burns, fatal
+  function injure(ctx, G) {
+    const w = ctx.world, pe = G.person;
+    const info = ctx.after.groups[G.i] || (ctx.after.groups[G.i] = { i: G.i, label: G.label, hits: 0, frags: 0, kicks: [], dv: 0, maxP: 0, maxT: 0 });
+    const prev = G.inj || null;
+    const Z = {}; for (const z of BODY) Z[z] = { E: 0, n: 0, lvl: 0, by: null, byE: 0 };
+    const wounds = [];
+    let nFrag = 0, Edep = 0, Er = 0, tR = Infinity, tPen = 0;
+    for (const P of ctx.tracks) for (const L of P.layers) {
+      if (!L.part || L.part.grp !== G.i) continue;
+      const zn = L.part.raw.zone;
+      if (!Z[zn]) continue;
+      const z = Z[zn], dE = Math.max(0, (L.eIn || 0) - (L.eOut != null ? L.eOut : 0));
+      z.E += dE; z.n++; Edep += dE;
+      if (P.role === 'frag' || P.role === 'debris') nFrag++;
+      if (dE > z.byE) { z.byE = dE; z.by = P.role; }
+      if ((P.role === 'main' || P.role === 'jet' || P.role === 'pellet') && L.t0 < tR) { tR = L.t0; Er = L.eIn || 0; }
+      tPen = Math.max(tPen, L.t0);
+      if (wounds.length < 60) wounds.push({ t: L.t0, x: L.x0, y: L.y0, zone: zn, E: dE, role: P.role });
+    }
+    for (const z of BODY) Z[z].lvl = lvlOf(Z[z].E, ZT[z]);
+    const worstZ = BODY.reduce((a, b) => Z[b].E / ZT[b][2] > Z[a].E / ZT[a][2] ? b : a, 'chest');
+    if (nFrag >= 8 && Z[worstZ].lvl > 0) Z[worstZ].lvl = Math.min(4, Z[worstZ].lvl + 1);
+    const pen = Math.max(...BODY.map(z => Z[z].lvl));
+    const P = info.maxP || 0, P0 = Math.max(info.maxP0 || 0, P), bth = blastTh(info.pW || 1), blast = lvlOf(P, bth);
+    const dv = info.dv || 0, thr = lvlOf(dv, THROW);
+    // heat on the skin: the fireball's flash (only with a clear line to it), and burning fuel close by
+    let Q = 0, tHeat = 0, inFire = false;
+    for (const e of ctx.events) {
+      if (e.type !== 'boom' || !(e.W > 0) || !e.rf) continue;
+      let d = Infinity, nx = 0, ny = 0;
+      for (const p of G.parts) { const q = polyNear(p.poly, e.x, e.y); if (q.d < d) { d = q.d; nx = q.x; ny = q.y; } }
+      if (d > 5 * e.rf || (d > 0 && !clearLine(w, e.x, e.y, nx, ny))) continue;
+      const hot = e.hot ? 6000 : 2600, tf = (e.hot ? 0.006 : 0.012) * Math.cbrt(e.W), inside = d <= e.rf;
+      const q = inside ? SIGMA * 0.9 * hot ** 4 + 1500 * (hot - T0) : SIGMA * 0.9 * hot ** 4 * (e.rf / d) ** 2;
+      Q += q * tf; tHeat = Math.max(tHeat, e.t); if (inside) inFire = true;
+    }
+    for (const f of ctx.fires) {
+      let d = Infinity, nx = 0, ny = 0;
+      for (const p of G.parts) { const q = polyNear(p.poly, f.x, f.y); if (q.d < d) { d = q.d; nx = q.x; ny = q.y; } }
+      if (d > 2 || (d > 0 && !clearLine(w, f.x, f.y, nx, ny))) continue;
+      Q += Math.min(2e6, 2e5 + 6e3 * (f.kg || 0)); tHeat = Math.max(tHeat, f.t);
+    }
+    const heat = lvlOf(Q, BURN);
+    const zl = {};
+    for (const z of BODY) zl[z] = Math.max(Z[z].lvl, heat, z === 'chest' ? blast : z === 'head' ? Math.min(blast, 2) : Math.max(0, blast - 1), Math.max(0, thr - (z === 'head' ? 0 : 1)));
+    let lvl = Math.max(pen, blast, thr, heat);
+    if ([pen, blast, thr, heat].filter(x => x >= 2).length >= 2) lvl = Math.min(4, lvl + 1);
+    if (prev) {
+      lvl = prev.lvl >= 2 && lvl >= 2 ? Math.min(4, Math.max(lvl, prev.lvl) + 1) : Math.max(lvl, prev.lvl);
+      for (const z of BODY) zl[z] = Math.max(zl[z], prev.zl[z]);
+    }
+    const zmax = Math.max(...BODY.map(z => zl[z]));
+    if (lvl > zmax) zl[worstZ] = lvl;
+    // what did it: the worst of the four
+    const zw = { head: 'head', chest: 'chest', abdomen: 'belly', arm: 'arms', leg: 'legs' };
+    const rw = r => r === 'jet' ? 'the jet' : r === 'main' ? 'the round' : r === 'pellet' ? 'pellets' : r === 'frag' ? 'fragments' : r === 'debris' ? 'pieces of the round' : 'something';
+    const causes = [];
+    if (pen) {
+      const zs = BODY.filter(z => Z[z].n).sort((a, b) => Z[b].lvl - Z[a].lvl || Z[b].E - Z[a].E);
+      const by = Z[zs[0]].by, many = nFrag >= 2;
+      causes.push({ lvl: pen, k: 'pen', txt: many && by !== 'main' && by !== 'jet' ? `hit by ${nFrag} ${nFrag > 1 && by === 'debris' ? 'pieces of the round' : 'fragments'} (${zs.map(z => zw[z]).join(', ')})` : `${rw(by)} hit the ${zw[zs[0]]}${zs.length > 1 ? ' and ' + zs.slice(1).map(z => zw[z]).join(', ') : ''}` });
+    }
+    if (blast) causes.push({ lvl: blast, k: 'blast', txt: `${Math.round(P).toLocaleString('en-US')} kPa of blast (${blast >= 2 ? 'lungs' : 'eardrums'})` });
+    if (heat) causes.push({ lvl: heat, k: 'heat', txt: inFire ? 'caught in the fireball' : heat >= 3 ? 'badly burned' : 'burned' });
+    if (thr) causes.push({ lvl: thr, k: 'thrown', txt: `thrown at ${dv.toFixed(dv < 10 ? 1 : 0)} m/s` });
+    causes.sort((a, b) => b.lvl - a.lvl);
+    // the armour's share: what the round had when it hit the target, what it had left when it reached them, and the
+    // blast outside against the blast that got to them
+    const main = ctx.tracks.find(t => t.primary) || ctx.tracks.find(t => t.role === 'main');
+    const L0 = main && main.layers.find(l => l.part && !l.part.m.gas);
+    const E0 = L0 ? L0.eIn || 0 : 0;
+    let inLine = false;
+    if (main && main.pts.length > 1) {
+      const a = main.pts[0], b = main.pts[1], dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1, B = G.bbox;
+      let t0 = 0, t1 = 1e4;
+      for (const [o, d, lo, hi] of [[a.x, dx / l, B[0] - 0.03, B[2] + 0.03], [a.y, dy / l, B[1] - 0.03, B[3] + 0.03]]) {
+        if (Math.abs(d) < 1e-12) { if (o < lo || o > hi) t1 = -1; continue; }
+        let u0 = (lo - o) / d, u1 = (hi - o) / d; if (u0 > u1) [u0, u1] = [u1, u0];
+        t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
+      }
+      inLine = t1 >= t0;
+    }
+    const bare = Math.max(lvlOf(P0, bth), inLine && E0 > 0 ? lvlOf(E0 * 0.6, ZT.chest) : 0, prev ? prev.bare : 0);
+    const tEnd = Math.max(tPen, tHeat, info.pT || 0, ...(info.kicks || []).map(k => k.t));
+    G.inj = { lvl, zl, bare };
+    info.person = pe;
+    info.inj = { lvl, status: STATUS[lvl], causes, zl, zones: Object.fromEntries(BODY.map(z => [z, { E: Z[z].E, n: Z[z].n, lvl: Z[z].lvl }])),
+      P, P0, dv, Q, Edep, Er, E0, inLine, bare, nFrag, reached: tR < Infinity, before: prev ? { lvl: prev.lvl, zl: prev.zl } : null, tEnd };
+    for (const wd of wounds) ctx.events.push({ t: wd.t, type: 'wound', grp: G.i, zone: wd.zone, lvl: Z[wd.zone].lvl, x: wd.x, y: wd.y, role: wd.role });
+    // always say how they came out of it; nothing touched them: say so once the shot is over, not before the round arrives
+    const tSay = lvl > 0 || wounds.length ? tEnd : ctx.events.reduce((m, e) => Math.max(m, e.t || 0), tEnd);
+    ctx.events.push({ t: tSay, type: 'hurt', grp: G.i, lvl, zl, name: pe.name });
+  }
+
   // contents away from the shot's depth (or already blown away) are not in this shot's plane
   // how far (in depth) a content part sits from the shot's plane, if it is only masked for this shot
   function offPlane(w, p) {
@@ -305,7 +663,7 @@
   TQ('electronics', 900, 1, 500); TQ('battery', 1000, 1, 420, { burn: true });
   TQ('brick cmu', 840, 0.7, 1800); TQ('concrete rconcrete hsconcrete uhpc', 880, 1.7, 1500); TQ('granite sandstone', 790, 3, 1500); TQ('limestone', 900, 1.3, 1100);
   TQ('asphalt', 920, 0.75, 500, { burn: true }); TQ('alumina', 880, 30, 2345); TQ('sic', 750, 120, 3000); TQ('b4c', 950, 30, 2700);
-  TQ('ice snow', 2100, 2.2, 273); TQ('water', 4186, 0.6, 373); TQ('gel', 3500, 0.5, 330); TQ('clay', 1000, 1, 1400);
+  TQ('ice snow', 2100, 2.2, 273); TQ('water', 4186, 0.6, 373); TQ('gel', 3500, 0.5, 330); TQ('tissue', 3500, 0.5, 620, { burn: true }); TQ('clay', 1000, 1, 1400);
   TQ('soil gravel', 800, 0.5, 1400); TQ('sand', 830, 0.3, 1900); TQ('era era5', 1500, 0.3, 480);
   const SIGMA = 5.67e-8, T0 = 293;
   const therm = p => TH[p.mid] || { c: 900, k: 1, melt: 1500 };
@@ -326,7 +684,7 @@
     const over = Tp >= th.melt;
     p.heat.push({ x, y, r, T: Tp, t, shot, melt: over && !th.burn, burn: over && !!th.burn, src: src || 'blast' });
     if (!A.hot || Tp > A.hot.T) A.hot = { T: Tp, label: p.label, part: p.i, melt: over && !th.burn, burn: over && !!th.burn };
-    if (!over || p.bg) return;
+    if (!over || p.bg || p.raw.who) return;
     const map = th.burn ? A.burned : A.melted;
     map.set(p.label, Math.max(map.get(p.label) || 0, Tp));
     if (th.burn) p.marks.push({ x, y, r: r * 0.9, t, shot, kind: 'char' });
@@ -440,19 +798,21 @@
     for (const p of ps) { const c = centroidOf(p.poly), m = Math.abs(areaOf(p.poly)) * p.zw * MAT[p.mid].rho * Math.max(p.fill || 1, 0.15); M += m; cx += c[0] * m; cy += c[1] * m; }
     if (!(M > 0)) return;
     cx /= M; cy /= M;
+    if (G.person) M = 75 * Math.pow(G.person.s, 3);
     const bw = G.bbox[2] - G.bbox[0], bh = G.bbox[3] - G.bbox[1], size = Math.max(bw, bh, 0.05);
     const kicks = [];
-    let hits = 0, frags = 0, maxP = 0;
+    let hits = 0, frags = 0, maxP = 0, maxP0 = 0, pW = 0, pT = 0;
     for (const e of ctx.events) {
       if (e.type !== 'boom' || !(e.W > 0) || e.grp === G.i) continue;
       let d = Infinity, nx = cx, ny = cy;
       for (const p of ps) { const q = polyNear(p.poly, e.x, e.y), dz = offPlane(w, p), dd = dz ? Math.hypot(q.d, dz) : q.d; if (dd < d) { d = dd; nx = q.x; ny = q.y; } }
       const cw = Math.cbrt(e.W), Z = Math.max(d, 0.05 * cw) / cw;
       let pk = Math.min(mills(Z), 2e6) * 1000;
+      if (w.vac) pk *= 0.15;
+      maxP0 = Math.max(maxP0, pk);
       // walls in the way: a few mm of sheet lets much of the push through, a real wall almost none
       if (d > 0) { const sb = solidBetween(w, e.x, e.y, nx, ny, ps); if (sb > 1e-4) pk *= 0.5 * Math.exp(-sb / 0.03); }
-      if (w.vac) pk *= 0.15;
-      maxP = Math.max(maxP, pk);
+      if (pk > maxP) { maxP = pk; pW = e.W; pT = e.t; }
       let dx = cx - e.x, dy = cy - e.y, l = Math.hypot(dx, dy);
       if (l < 1e-6) { dx = 0; dy = 1; l = 1; }
       dx /= l; dy /= l;
@@ -475,11 +835,11 @@
     for (const k of kicks) { vx += k.vx; vy += k.vy; }
     let maxT = 0;
     for (const p of ps) for (const h of p.heat) if (h.shot === w.shots) maxT = Math.max(maxT, h.T);
-    const info = ctx.after.groups[G.i] = Object.assign(ctx.after.groups[G.i] || {}, { i: G.i, label: G.label, hits, frags, kicks, dv: Math.hypot(vx, vy), maxP: maxP / 1000, maxT, mass: M, cx, cy });
+    const info = ctx.after.groups[G.i] = Object.assign(ctx.after.groups[G.i] || {}, { i: G.i, label: G.label, hits, frags, kicks, dv: Math.hypot(vx, vy), maxP: maxP / 1000, maxP0: maxP0 / 1000, pW, pT, maxT, mass: M, cx, cy });
     // close to a big blast it does not fly off in one piece: it is torn apart (people-shaped dummies just get knocked over)
     const k0 = ps[0].m.kind, steel = k0 === 'metal' && MAT[ps[0].mid].rho > 5000;
     const shredAt = steel ? 2500e3 : k0 === 'metal' || k0 === 'composite' || k0 === 'misc' ? 700e3 : k0 === 'wood' || k0 === 'board' || k0 === 'paper' ? 300e3 : k0 === 'glass' ? 60e3 : 500e3;
-    if ((maxP > shredAt || info.cooked) && !PERSON.test(G.label)) info.shredded = true;
+    if ((maxP > shredAt || info.cooked) && !G.person && !PERSON.test(G.label)) info.shredded = true;
     if (info.dv > 60) { const k = 60 / info.dv; for (const q of kicks) { q.vx *= k; q.vy *= k; q.w *= k; } info.dv = 60; }
     if (info.dv > 2.5 || info.melted || info.shredded) for (const p of ps) p.goneNext = true;
   }
@@ -636,6 +996,7 @@
     for (const P of ctx.tracks) for (const L of P.layers) channelHeat(ctx, P, L);
     for (const f of ctx.fires) fuelFire(ctx, f);
     for (const G of ctx.world.groups || []) kick(ctx, G);
+    for (const G of ctx.world.groups || []) if (G.person && !G.parts.every(p => p.gone)) injure(ctx, G);
     ctx.after.rubble = rubbleMass(ctx);
     settle(ctx);
   }
@@ -907,7 +1268,7 @@
       if (vac) r = Math.min(r, 0.6 * Math.cbrt(W));
       if (r <= dz) continue;
       const d = polyDist(p.poly, x, y);
-      if (Math.sqrt(r * r - dz * dz) > d) p.holes.push({ x, y, r, t, shot: w.shots, kind: opts.hot ? 'vapor' : 'blast' });
+      if (Math.sqrt(r * r - dz * dz) > d) p.holes.push({ x, y, r, t, shot: w.shots, kind: opts.hot ? 'vapor' : 'blast', W });
     }
     // goal: inside it, or high overpressure with a clear line
     const g = w.goal;
@@ -1559,7 +1920,7 @@
     return Math.max(0, P.x);
   }
 
-  const api = { hvFrac, HV0, HV1, HV_PLASMA, therm, centroidOf, polyNear, HYPER, TNT_J, tnt, into, lc, MAT, G, compileMap, resetDamage, fire, approach, prepAmmo, rhaPen, regionAt, raycast, rng, fmtLen, overRadius, mills, polyDist, pip, circlePoly, rectPoly, sizeScale, tateU };
+  const api = { POSES, STATUS, BODY, bodyXf, peopleKit: { personParts, bodyBox, rawPoly, boxOf, polysClash, autoCrew }, hvFrac, HV0, HV1, HV_PLASMA, therm, centroidOf, polyNear, HYPER, TNT_J, tnt, into, lc, MAT, G, compileMap, resetDamage, fire, approach, prepAmmo, rhaPen, regionAt, raycast, rng, fmtLen, overRadius, mills, polyDist, pip, circlePoly, rectPoly, sizeScale, tateU };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BreachPhys = api;
 })(typeof self !== 'undefined' ? self : this);

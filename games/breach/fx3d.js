@@ -2,6 +2,8 @@
 // shock front, smoke column, embers), rubble that bounces off the target and stays where it lands, glowing chunks,
 // molten drops, dust, sparks and fires that keep burning. Positions are metres. Motion runs in "view time": a
 // slow-motion factor (env.sm) shrinks speeds by sm and gravity by sm^2, so small targets stay readable.
+// Fireballs run on the physics clock instead (real seconds after the blast): under manual slow motion the view passes
+// step() the screen time and the slow factor env.F, so a blast forms at its true rate, just F times slower.
 import * as THREE from 'three';
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -109,11 +111,11 @@ export function makeFx(o) {
     p.cell = (R() * 4) | 0; p.drag = p.drag == null ? 1 : p.drag; p.buoy = p.buoy || 0; p.g = p.g || 0;
     S.list.push(p);
   }
-  function stepSys(S, dt) {
+  function stepSys(S, dt0) {
     const L = S.list;
     let n = 0, w = 0;
     for (let i = 0; i < L.length; i++) {
-      const p = L[i];
+      const p = L[i], dt = p.ts ? dt0 / p.ts : dt0; // ts: a big blast's smoke lives as long as its fireball takes to cool
       p.life += dt;
       if (p.life >= p.max) continue;
       L[w++] = p;
@@ -352,105 +354,302 @@ export function makeFx(o) {
     return w > 0;
   }
 
-  // ---------------------------------------------------------------- explosion
-  // e: {x,y,z, W (kg TNT), rf (fireball radius, m), hot, cook, era}
-  function explode(e) {
-    const E = env, sm = E.sm, S = E.S, g = E.vac ? 0 : 9.8 * sm * sm, red = E.reduce ? 0.5 : 1, cs = coarse ? 0.6 : 1;
-    const W = Math.max(e.W || 0.1, 1e-3);
-    const rf = clamp(e.rf || 1.5 * Math.cbrt(W), S * 0.012, S * 8) * (e.era ? 0.45 : 1);
-    E.farR = Math.max(E.farR || 0, rf * 6);
-    const lg = Math.log10(1 + W * (e.era ? 0.3 : 1));
-    const tg = clamp(0.14 + 0.05 * Math.cbrt(W), 0.14, 0.55) * (E.vac ? 0.6 : 1);
-    const nearFloor = E.floorOn && e.y - E.floorY < rf * 1.2;
-    const T0 = e.hot ? 4200 : 2500; // the white is in the flash; the fireball itself burns yellow to orange
-    // on (or just above) the ground it leaves a crater and throws the ground about
-    const craterIf = () => {
-      const Wc = W * (e.era ? 0.3 : 1), Rc = Math.min(0.5 * Math.cbrt(Wc), S * 5);
-      if (E.floorOn && !E.water && e.y - E.floorY < 0.6 * Math.cbrt(Wc) && Rc > S * 0.02) crater(e.x, e.z, Rc, e.hot);
+  // ---------------------------------------------------------------- fireballs on the physics clock
+  // A blast's fireball grows like a strong point explosion (Sedov-Taylor): R = rf (tau / tf)^0.4, where
+  // tf = sqrt(rf^5 rho_air / E) is when it reaches full size rf (about 1.5 ms x W^(1/3) for W kg of TNT: 1.5 ms for a
+  // kilogram, 0.7 s for 100 kilotons). It starts white-hot and cools as it swells to yellow and orange; then it stops
+  // being pushed, rises, soot spreads over it from the cooler folds, and it breaks up into the flames and smoke the
+  // particle systems carry on with. A pale shock shell rides its edge, runs on ahead once it stops, and raises a ring
+  // of dust where it meets the ground. tau is in real seconds: under manual slow motion it advances at dt / F, in auto
+  // it is paced so the forming takes about a second on screen whatever the size.
+  const FB_NOISE = `
+float fh(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float fn3(vec3 x) {
+  vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(fh(i), fh(i + vec3(1, 0, 0)), f.x), mix(fh(i + vec3(0, 1, 0)), fh(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(fh(i + vec3(0, 0, 1)), fh(i + vec3(1, 0, 1)), f.x), mix(fh(i + vec3(0, 1, 1)), fh(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * fn3(p); p = p * 2.03 + 11.7; a *= 0.5; } return s; }
+`;
+  const FB_VERT = `uniform float uT; uniform float uAmp; uniform float uSeed;
+varying vec3 vN; varying vec3 vWP; varying vec3 vO; varying float vH;
+#include <fog_pars_vertex>
+${FB_NOISE}
+void main() {
+  vec3 p = normalize(position);
+  vec3 w = vec3(fbm(p * 1.6 + uSeed), fbm(p * 1.6 + uSeed + 7.3), fbm(p * 1.6 + uSeed + 13.1));
+  float h = fbm(p * 2.6 + w * 1.4 + vec3(0.0, 0.0, uT));
+  vec3 q = p * (1.0 + (h - 0.47) * uAmp);
+  vH = h; vO = p;
+  vec4 wp = modelMatrix * vec4(q, 1.0); vWP = wp.xyz;
+  vN = normalize(mat3(modelMatrix) * p);
+  vec4 mvPosition = viewMatrix * wp;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+  const FB_FRAG = `uniform float uTemp; uniform float uSoot; uniform float uA; uniform float uT; uniform float uSeed;
+varying vec3 vN; varying vec3 vWP; varying vec3 vO; varying float vH;
+#include <fog_pars_fragment>
+${FB_NOISE}
+vec3 bBody(float T) {
+  float t = clamp((T - 650.0) / 2350.0, 0.0, 1.0);
+  vec3 c = mix(vec3(0.45, 0.015, 0.0), vec3(1.0, 0.22, 0.02), smoothstep(0.0, 0.18, t));
+  c = mix(c, vec3(1.0, 0.55, 0.16), smoothstep(0.14, 0.42, t));
+  c = mix(c, vec3(1.0, 0.86, 0.6), smoothstep(0.38, 0.78, t));
+  c = mix(c, vec3(1.0, 0.97, 0.92), smoothstep(0.72, 1.0, t));
+  return mix(c, vec3(0.86, 0.92, 1.0), smoothstep(6000.0, 20000.0, T));
+}
+void main() {
+  vec3 V = normalize(cameraPosition - vWP);
+  float mu = clamp(abs(dot(normalize(vN), V)), 0.0, 1.0);
+  // boiling: cells of hot gas welling up between darker, cooler folds (domain-warped noise, two scales)
+  vec3 o = vO * 4.0 + vec3(uSeed);
+  float n1 = fbm(o + vec3(uT * 1.3, -uT * 0.8, uT * 0.5));
+  float n2 = fbm(o * 2.3 + n1 * 2.2 - vec3(uT * 2.1));
+  float m = clamp(vH * 0.45 + n1 * 0.3 + n2 * 0.4 - 0.08, 0.0, 1.0);
+  float cell = smoothstep(0.25, 0.85, m);
+  // what you see: the hottest cells white, the folds yellow to orange, the limb redder; all of it dimmer as it cools.
+  // (Shown on a squeezed scale: past ~3000 K everything would just read as white.)
+  float k = clamp((uTemp - 900.0) / 2200.0, 0.0, 1.6);
+  float T = 700.0 + 2700.0 * k * (0.35 + 0.75 * cell) * (0.55 + 0.45 * pow(mu, 0.45));
+  float lum = clamp(pow(max(T - 650.0, 0.0) / 1500.0, 1.6), 0.0, 2.2) * (0.75 + 0.25 * mu);
+  vec3 c = bBody(T) * lum;
+  c = mix(c, vec3(0.85, 0.92, 1.0) * lum, smoothstep(6000.0, 14000.0, uTemp) * cell * 0.7);
+  // soot spreads from the folds as it cools
+  float s = (1.0 - smoothstep(uSoot * 1.25 - 0.28, uSoot * 1.25 - 0.02, cell * 0.8 + n2 * 0.2)) * smoothstep(0.0, 0.12, uSoot);
+  vec3 smoke = vec3(0.07, 0.06, 0.052) * (0.55 + 0.6 * mu) + c * 0.04;
+  c = mix(c, smoke, s);
+  gl_FragColor = vec4(c, uA * mix(0.3, 1.0, smoothstep(0.0, 0.4, mu)));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`;
+  const SH_VERT = `varying vec3 vN; varying vec3 vWP;
+void main() { vN = normalize(mat3(modelMatrix) * normal); vec4 wp = modelMatrix * vec4(position, 1.0); vWP = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`;
+  const SH_FRAG = `uniform float uS; uniform vec3 uC; varying vec3 vN; varying vec3 vWP;
+void main() { vec3 V = normalize(cameraPosition - vWP); float mu = abs(dot(normalize(vN), V)); gl_FragColor = vec4(uC * pow(1.0 - mu, 5.0) * uS, 1.0); }`;
+  const fbGeo = new THREE.IcosahedronGeometry(1, coarse ? 14 : 26), shGeo = new THREE.IcosahedronGeometry(1, 12);
+  const haloTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.45)'); gr.addColorStop(0.6, 'rgba(255,255,255,.08)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+  const fbMat = () => new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTemp: { value: 3000 }, uSoot: { value: 0 }, uA: { value: 1 }, uT: { value: 0 }, uAmp: { value: 0.08 }, uSeed: { value: 0 } }]),
+    vertexShader: FB_VERT, fragmentShader: FB_FRAG, transparent: true, depthWrite: false, fog: true,
+  });
+  const shMat = water => new THREE.ShaderMaterial({ uniforms: { uS: { value: 0 }, uC: { value: water ? new THREE.Color(0.5, 0.7, 0.9) : new THREE.Color(1.6, 1.62, 1.7) } },
+    vertexShader: SH_VERT, fragmentShader: SH_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const haloMat = () => new THREE.SpriteMaterial({ map: haloTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: 0xffffff });
+  // compile the three programs up front (else the first blast stalls a frame or two)
+  const warm = [new THREE.Mesh(fbGeo, fbMat()), new THREE.Mesh(shGeo, shMat(false)), new THREE.Sprite(haloMat())];
+  for (const m of warm) { m.scale.setScalar(1e-5); m.frustumCulled = false; fgroup.add(m); }
+  let warmN = 3;
+  const cT = [0, 0, 0];
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  let BL = [];
+  function blast(e, rf, W) {
+    const E = env, vac = E.vac;
+    const rfP = (vac ? 0.8 : 1.5) * Math.cbrt(W) * (e.era ? 0.45 : 1);
+    // sqrt(rfP^5 * 1.2 / (W * 4.184e6)), written so that rfP^5 cannot overflow (it does past ~1e61 m: a 1e100 m/s shot)
+    const tf = Math.sqrt(1.2 / 4.184e6) * Math.pow(rfP, 2.5) / Math.sqrt(W), tc = tf * 6, lw = Math.log10(1 + W);
+    const B = {
+      e, W, rf, x: e.x, y: e.y, y0: e.y, z: e.z || 0, tf, tc, tau: 0, Rv: 0, Rs: 0, T: 0, cool: 0, a: 1, L: 0,
+      aF: E.reduce ? 0.2 : clamp(0.34 + 0.11 * lw, 0.34, 1.25), aC: E.reduce ? 0.6 : clamp(1.0 + 0.25 * lw, 1.0, 2.6),
+      T0: e.hot ? 14000 : 7000, Tend: e.hot ? 3900 : 3000, rise: vac ? 0 : 0.35 * Math.sqrt(9.8 * rf),
+      tg: clamp(0.14 + 0.05 * Math.cbrt(W), 0.14, 0.55) * (vac ? 0.6 : 1),
+      nearFloor: E.floorOn && e.y - E.floorY < rf * 1.2, st1: false, st2: false, ring: false, seed: R() * 50,
+      ts: E.manual ? Math.max(1, tc / (E.sm * 1.5)) : 1,
     };
-    // flash: a blinding sprite and a real light
-    emit(ADD, { kind: 'flash', x: e.x, y: e.y, z: e.z, vx: 0, vy: 0, vz: 0, s0: rf * (e.hot ? 3.2 : 2.4), max: clamp(0.07 + 0.03 * Math.cbrt(W), 0.07, 0.22), rot: 0, vr: 0 });
-    flash.position.set(e.x, e.y + rf * 0.3, e.z); flash.intensity = Math.max(flash.intensity, 90 * rf * rf * (e.hot ? 2 : 1)); flash.distance = rf * 14;
-    // fireball: puffs pushed out to about rf, held there by drag, cooling from white through orange to dull red
+    B.fb = new THREE.Mesh(fbGeo, fbMat()); B.fb.renderOrder = 2; B.fb.frustumCulled = false;
+    B.fb.material.uniforms.uSeed.value = B.seed; fgroup.add(B.fb);
+    if (!vac) { B.sh = new THREE.Mesh(shGeo, shMat(E.water)); B.sh.renderOrder = 4; B.sh.frustumCulled = false; fgroup.add(B.sh); }
+    B.halo = new THREE.Sprite(haloMat()); B.halo.renderOrder = 5; fgroup.add(B.halo);
+    BL.push(B);
+    if (BL.length > 8) killBlast(BL[0]);
+    blastPose(B);
+    return B;
+  }
+  function killBlast(B) {
+    if (B.dead) return;
+    B.dead = true;
+    for (const m of [B.fb, B.sh, B.halo]) if (m) { fgroup.remove(m); m.material.dispose(); }
+    BL = BL.filter(b => b !== B);
+  }
+  function blastPose(B) {
+    const x = Math.max(B.tau / B.tf, 0);
+    let a = 1;
+    if (x < 1) {
+      B.Rv = B.rf * Math.pow(Math.max(x, 1e-12), 0.4); B.Rs = B.Rv * 1.03; B.cool = 0;
+      B.T = B.Tend + (B.T0 - B.Tend) * (1 - Math.sqrt(x));
+    } else {
+      const c = (B.tau - B.tf) / B.tc; B.cool = c;
+      B.Rv = B.rf * (1 + 0.16 * (1 - Math.exp(-2 * c)));
+      B.Rs = B.rf * Math.pow(x, 0.4);
+      B.T = 800 + (B.Tend - 800) * Math.exp(-2.2 * c);
+      B.y = B.y0 + B.rise * (B.tau - B.tf);
+      a = 1 - smooth(0.5, 1.0, c);
+    }
+    B.a = a;
+    const u = B.fb.material.uniforms;
+    B.fb.position.set(B.x, B.y, B.z); B.fb.scale.setScalar(Math.max(B.Rv, 1e-7));
+    u.uTemp.value = B.T; u.uA.value = a; u.uSoot.value = clamp(B.cool * 1.3, 0, 1);
+    u.uAmp.value = 0.05 + 0.15 * Math.min(1, x) + 0.1 * Math.min(1, B.cool);
+    u.uT.value = 0.9 * Math.min(x, 1) + 1.4 * B.cool;
+    if (B.sh) {
+      const k = x < 1 ? 0.3 : 0.55 * clamp(1 - (B.Rs / B.rf - 1) / 3, 0, 1);
+      B.sh.visible = k > 0.01; B.sh.position.set(B.x, B.y0, B.z); B.sh.scale.setScalar(Math.max(B.Rs, 1e-7)); B.sh.material.uniforms.uS.value = k;
+    }
+    bb(B.T, cT); const L = Math.max(cT[0], cT[1], cT[2]);
+    B.L = L * a;
+    B.halo.visible = B.L > 0.05;
+    B.halo.position.set(B.x, B.y, B.z); B.halo.scale.setScalar(Math.max(B.Rv, 1e-7) * 2.5);
+    const hk = 0.09 * a * Math.min(L, 4) / Math.max(L, 1e-6);
+    B.halo.material.color.setRGB(cT[0] * hk, cT[1] * hk, cT[2] * hk);
+  }
+  // dS: screen seconds. Manual slow motion: tau runs at dS / F. Auto: the forming takes aF seconds, the cooling aC.
+  function blastStep(B, dS) {
+    const E = env;
+    B.tau += dS * (E.manual ? 1 / E.F : B.tau < B.tf ? B.tf / B.aF : B.tc / B.aC);
+    blastPose(B);
+    const x = B.tau / B.tf;
+    if (!B.st1 && x >= 0.6) { B.st1 = true; stageFlames(B); }
+    if (!B.st2 && x >= 1) { B.st2 = true; if (!E.vac) stageSmoke(B); craterOf(B); }
+    if (B.nearFloor && !B.ring && !E.vac && B.Rs >= Math.max(B.y0 - E.floorY, 0)) { B.ring = true; stageRing(B); }
+    if (B.cool > 1.05) { killBlast(B); return false; }
+    return true;
+  }
+  // the brightest fireball lights the scene, in its own colour
+  function blastLight() {
+    let best = null, bv = 0;
+    for (const B of BL) { const v = B.L * B.Rv * B.Rv; if (v > bv) { bv = v; best = B; } }
+    if (!best) return;
+    flash.position.set(best.x, best.y, best.z);
+    flash.intensity = Math.max(flash.intensity, 1.2 * best.Rv * best.Rv * Math.min(best.L, 3));
+    flash.distance = best.Rv * 16;
+    bb(best.T, cT); const m = Math.max(cT[0], cT[1], cT[2], 1e-6); flash.color.setRGB(cT[0] / m, cT[1] / m, cT[2] / m);
+  }
+  // how far a forming fireball has got towards a point: 1 once it has passed (or there is none near)
+  function front(x, y, z) {
+    let f = 1;
+    for (const B of BL) {
+      if (B.tau >= B.tf) continue;
+      const d = Math.hypot(x - B.x, y - B.y, z - B.z);
+      if (d > B.rf * 1.3) continue;
+      f = Math.min(f, clamp(B.Rv / Math.max(d, 1e-6), 0, 1));
+    }
+    return f;
+  }
+
+  // ---------------------------------------------------------------- explosion
+  // e: {x,y,z, W (kg TNT), rf (fireball radius, m), hot, cook, era}. The fireball is a blast (above); the flames, embers,
+  // dust ring, smoke and mushroom are let go as it reaches each stage, so they keep in step at any slow-motion speed.
+  function explode(e) {
+    const E = env, S = E.S;
+    const W = Math.max(e.W || 0.1, 1e-3);
+    const rf = clamp(e.rf || 1.5 * Math.cbrt(W), S * 0.012, S * 300) * (e.era ? 0.45 : 1);
+    E.farR = Math.max(E.farR || 0, rf * 6);
+    return blast(e, rf, W);
+  }
+  // as it nears full size: flames over it, embers and sparks flung out, molten metal if it was hot
+  function stageFlames(B) {
+    const E = env, sm = E.sm, S = E.S, g = E.vac ? 0 : 9.8 * sm * sm, red = E.reduce ? 0.5 : 1, cs = coarse ? 0.6 : 1;
+    const { e, W, rf, tg, nearFloor, ts } = B, x0 = B.x, y0 = B.y, z0 = B.z;
+    const lg = Math.log10(1 + W * (e.era ? 0.3 : 1)), T0 = e.hot ? 4200 : 2500;
     const nF = Math.round(clamp(26 + 34 * lg, 22, 150) * red * cs);
     for (let i = 0; i < nF; i++) {
       const d = new V3(R() - 0.5, R() - 0.5, R() - 0.5).normalize();
       if (nearFloor && d.y < 0) d.y = -d.y * 0.4;
-      const reach = rf * (0.25 + 0.75 * Math.cbrt(R())), D = 3.2 / tg, v = reach * D * 1.05;
-      const r0 = rf * 0.15 * R();
-      emit(ADD, { kind: 'fire', x: e.x + d.x * r0, y: e.y + d.y * r0, z: e.z + d.z * r0, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: D,
-        buoy: E.vac ? 0 : rf * 0.8, s0: rf * (0.3 + R() * 0.25), s1: rf * (0.75 + R() * 0.55), max: tg * (2.4 + R() * 2.2) + 0.15, T0: T0 * (0.85 + R() * 0.3) * (r0 < rf * 0.05 ? 1.15 : 1), a0: 0.3 * clamp(Math.sqrt(36 / nF), 0.4, 1) });
+      const reach = rf * (0.25 + 0.75 * Math.cbrt(R())), D = 3.2 / tg, r0 = reach * 0.75, v = reach * 0.3 * D;
+      emit(ADD, { kind: 'fire', x: x0 + d.x * r0, y: y0 + d.y * r0, z: z0 + d.z * r0, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: D, ts,
+        buoy: E.vac ? 0 : rf * 0.8, s0: rf * (0.3 + R() * 0.25), s1: rf * (0.75 + R() * 0.55), max: tg * (2.4 + R() * 2.2) + 0.15, T0: T0 * (0.85 + R() * 0.3), a0: 0.3 * clamp(Math.sqrt(36 / nF), 0.4, 1) });
     }
-    // embers: hot bits thrown well past the fireball
     const nE = Math.round(clamp(18 + 26 * lg, 12, 150) * red * cs);
     for (let i = 0; i < nE; i++) {
-      const d = new V3(R() - 0.5, R() - 0.2, R() - 0.5).normalize(), v = rf * (2.5 + R() * 6) / Math.max(tg * 3, 0.4);
-      emit(ADD, { kind: 'ember', x: e.x, y: e.y, z: e.z, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: 0.5, g, s0: Math.max(rf * 0.035, S * 0.0025), max: 1 + R() * 2.2, floor: E.floorOn ? E.floorY : null, bounce: 0.3, hot: e.hot ? 1.6 : 1 });
+      const d = new V3(R() - 0.5, R() - 0.2, R() - 0.5).normalize(), v = rf * (2.5 + R() * 6) / Math.max(tg * 3, 0.4), r0 = B.Rv * 0.7;
+      emit(ADD, { kind: 'ember', x: x0 + d.x * r0, y: y0 + d.y * r0, z: z0 + d.z * r0, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: 0.5, g, s0: Math.max(rf * 0.035, S * 0.0025), max: 1 + R() * 2.2, floor: E.floorOn ? E.floorY : null, bounce: 0.3, hot: e.hot ? 1.6 : 1 });
     }
-    spark(e.x, e.y, e.z, 0, 1, Math.round(50 * red), Math.PI, rf * 4);
+    spark(x0, y0, z0, 0, 1, Math.round(50 * red), Math.PI, rf * 4);
     if (e.hot) for (let i = 0; i < 40 * red; i++) {
-      const d = new V3(R() - 0.5, R() - 0.5, R() - 0.5).normalize(), v = rf * (3 + R() * 5) / 0.5;
-      emit(ADD, { kind: 'molten', x: e.x, y: e.y, z: e.z, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: 0.7, g, s0: Math.max(rf * 0.03, S * 0.002), max: 0.8 + R() * 1.4, floor: E.floorOn ? E.floorY : null });
+      const d = new V3(R() - 0.5, R() - 0.5, R() - 0.5).normalize(), v = rf * (3 + R() * 5) / 0.5, r0 = B.Rv * 0.5;
+      emit(ADD, { kind: 'molten', x: x0 + d.x * r0, y: y0 + d.y * r0, z: z0 + d.z * r0, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: 0.7, g, s0: Math.max(rf * 0.03, S * 0.002), max: 0.8 + R() * 1.4, floor: E.floorOn ? E.floorY : null });
     }
-    if (E.vac) { craterIf(); return rf; }
-    // shock front: a pale shell racing out, then a ring of dust where it hits the ground
-    emit(ADD, { kind: 'shock', x: e.x, y: e.y, z: e.z, vx: 0, vy: 0, vz: 0, s0: rf * 0.5, s1: rf * 5.5, max: 0.2 + 0.03 * Math.cbrt(W), c: E.water ? [0.25, 0.35, 0.45] : [0.32, 0.3, 0.27], rot: 0, vr: 0 });
-    if (nearFloor) {
-      const fy = E.floorY + rf * 0.02;
-      ring(e.x, fy, e.z, rf * 5, 0.75, E.water ? 0x9ab8cc : 0xc9b48e);
-      const nD = Math.round(clamp(16 + 20 * lg, 12, 90) * red * cs);
-      for (let i = 0; i < nD; i++) {
-        const a = R() * 6.283, rr = rf * (0.5 + R() * 0.6), v = rf * (2.5 + R() * 2.5);
-        const l = 0.16 + R() * 0.08;
-        emit(SMK, { kind: 'dust', x: e.x + Math.cos(a) * rr, y: fy + rf * 0.1, z: e.z + Math.sin(a) * rr, vx: Math.cos(a) * v, vy: rf * 0.25 * R(), vz: Math.sin(a) * v, drag: 1.6,
-          s0: rf * 0.35, s1: rf * (1 + R()), max: 2 + R() * 2.5, c: [l * 1.05, l, l * 0.86], a0: 0.5, buoy: rf * 0.05, delay: rr / (rf * 8) });
+    if (e.cook) {
+      for (let i = 0; i < 46 * red; i++) {
+        const v = rf * (3 + R() * 4), sp = 0.25;
+        emit(ADD, { kind: 'fire', x: x0, y: y0, z: z0, vx: (R() - 0.5) * v * sp, vy: v, vz: (R() - 0.5) * v * sp, drag: 1.6, buoy: rf * 0.5, s0: rf * 0.3, s1: rf * 0.7, max: 0.5 + R() * 0.9, T0: 2200, a0: 0.34, delay: R() * 0.5, ts });
+      }
+      for (let i = 0; i < 70 * red; i++) {
+        const d = new V3(R() - 0.5, R() * 0.9, R() - 0.5).normalize(), v = rf * (4 + R() * 8);
+        emit(ADD, { kind: 'ember', x: x0, y: y0, z: z0, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: 0.35, g, s0: Math.max(rf * 0.04, S * 0.003), max: 1.4 + R() * 2.5, floor: E.floorOn ? E.floorY : null, bounce: 0.3, hot: 1.5, delay: R() * 0.8 });
       }
     }
-    // smoke: dark, lit orange from inside at first, rolling up into a column on big blasts
+  }
+  // the shock front reaching the ground: a ring of dust thrown outwards
+  function stageRing(B) {
+    const E = env, red = E.reduce ? 0.5 : 1, cs = coarse ? 0.6 : 1, { e, W, rf, ts } = B;
+    const lg = Math.log10(1 + W * (e.era ? 0.3 : 1)), fy = E.floorY + rf * 0.02;
+    ring(B.x, fy, B.z, rf * 5, 0.75 * ts, E.water ? 0x9ab8cc : 0xc9b48e);
+    const nD = Math.round(clamp(16 + 20 * lg, 12, 90) * red * cs);
+    for (let i = 0; i < nD; i++) {
+      const a = R() * 6.283, rr = rf * (0.5 + R() * 0.6), v = rf * (2.5 + R() * 2.5), l = 0.16 + R() * 0.08;
+      emit(SMK, { kind: 'dust', x: B.x + Math.cos(a) * rr, y: fy + rf * 0.1, z: B.z + Math.sin(a) * rr, vx: Math.cos(a) * v, vy: rf * 0.25 * R(), vz: Math.sin(a) * v, drag: 1.6, ts,
+        s0: rf * 0.35, s1: rf * (1 + R()), max: 2 + R() * 2.5, c: [l * 1.05, l, l * 0.86], a0: 0.5, buoy: rf * 0.05, delay: rr / (rf * 8) });
+    }
+  }
+  // full size: smoke lit orange from inside, a column on big blasts, the mushroom on very big ones
+  function stageSmoke(B) {
+    const E = env, red = E.reduce ? 0.5 : 1, cs = coarse ? 0.6 : 1, { e, W, rf, tg, nearFloor, ts } = B, x0 = B.x, y0 = B.y, z0 = B.z;
+    const lg = Math.log10(1 + W * (e.era ? 0.3 : 1)), steam = E.water;
     const nS = Math.round(clamp(20 + 28 * lg, 14, 120) * red * cs);
-    const steam = E.water;
     for (let i = 0; i < nS; i++) {
       const d = new V3(R() - 0.5, R() * 0.8 - 0.2, R() - 0.5).normalize(), r0 = rf * 0.6 * Math.cbrt(R());
       const l = steam ? 0.55 + R() * 0.2 : 0.045 + R() * 0.07;
-      emit(SMK, { kind: 'smoke', x: e.x + d.x * r0, y: e.y + d.y * r0, z: e.z + d.z * r0, vx: d.x * rf * 1.2, vy: d.y * rf * 1.2 + rf * 0.4, vz: d.z * rf * 1.2, drag: 1.1,
+      emit(SMK, { kind: 'smoke', x: x0 + d.x * r0, y: y0 + d.y * r0, z: z0 + d.z * r0, vx: d.x * rf * 1.2, vy: d.y * rf * 1.2 + rf * 0.4, vz: d.z * rf * 1.2, drag: 1.1, ts,
         buoy: rf * (0.25 + R() * 0.3), s0: rf * 0.55, s1: rf * (1.5 + R() * 1.4), max: Math.min(12, 3.2 + R() * 3 + Math.cbrt(W) * 0.5), c: steam ? [l, l, l * 1.02] : [l * 1.08, l, l * 0.88], a0: steam ? 0.45 : 0.7,
-        glow: steam ? 0 : 0.16, delay: tg * (0.3 + R() * 1.3) });
+        glow: steam ? 0 : 0.16, delay: tg * R() * 0.9 });
     }
     if (W > 15 && !steam) {
       const nC = Math.round(clamp(8 * Math.log10(W), 8, 36) * red * cs);
       for (let i = 0; i < nC; i++) {
         const f = i / nC, l = 0.05 + R() * 0.05;
-        emit(SMK, { kind: 'smoke', x: e.x + (R() - 0.5) * rf * 0.4, y: e.y + rf * 0.3, z: e.z + (R() - 0.5) * rf * 0.4, vx: (R() - 0.5) * rf * 0.2, vy: rf * (1.2 + f * 2.2), vz: (R() - 0.5) * rf * 0.2, drag: 0.55,
-          buoy: rf * 0.2, s0: rf * 0.7, s1: rf * (1.8 + f * 1.8), max: Math.min(14, 6 + R() * 4), c: [l * 1.1, l, l * 0.85], a0: 0.62, glow: 0.12, delay: tg + f * 0.9 });
+        emit(SMK, { kind: 'smoke', x: x0 + (R() - 0.5) * rf * 0.4, y: y0 + rf * 0.3, z: z0 + (R() - 0.5) * rf * 0.4, vx: (R() - 0.5) * rf * 0.2, vy: rf * (1.2 + f * 2.2), vz: (R() - 0.5) * rf * 0.2, drag: 0.55, ts,
+          buoy: rf * 0.2, s0: rf * 0.7, s1: rf * (1.8 + f * 1.8), max: Math.min(14, 6 + R() * 4), c: [l * 1.1, l, l * 0.85], a0: 0.62, glow: 0.12, delay: f * 0.9 });
       }
     }
-    // ammunition going off: a jet of flame and a spray of burning bits
-    if (e.cook) {
-      for (let i = 0; i < 46 * red; i++) {
-        const v = rf * (3 + R() * 4), sp = 0.25;
-        emit(ADD, { kind: 'fire', x: e.x, y: e.y, z: e.z, vx: (R() - 0.5) * v * sp, vy: v, vz: (R() - 0.5) * v * sp, drag: 1.6, buoy: rf * 0.5, s0: rf * 0.3, s1: rf * 0.7, max: 0.5 + R() * 0.9, T0: 2200, a0: 0.34, delay: R() * 0.5 });
-      }
-      for (let i = 0; i < 70 * red; i++) {
-        const d = new V3(R() - 0.5, R() * 0.9, R() - 0.5).normalize(), v = rf * (4 + R() * 8);
-        emit(ADD, { kind: 'ember', x: e.x, y: e.y, z: e.z, vx: d.x * v, vy: d.y * v, vz: d.z * v, drag: 0.35, g, s0: Math.max(rf * 0.04, S * 0.003), max: 1.4 + R() * 2.5, floor: E.floorOn ? E.floorY : null, bounce: 0.3, hot: 1.5, delay: R() * 0.8 });
-      }
-    }
-    // a big enough blast punches up a mushroom: the fireball rises, rolls over into a cap, and drags a stem of dust up
     if (W > 300 && !steam) {
       const nM = Math.round(clamp(10 * Math.log10(W), 24, 60) * red * cs);
       for (let i = 0; i < nM; i++) {
         const a = R() * 6.283, rr = rf * (0.35 + R() * 0.55), up = rf * (1.6 + R() * 0.5), l = 0.07 + R() * 0.06;
-        emit(SMK, { kind: 'smoke', x: e.x + Math.cos(a) * rr * 0.5, y: e.y + rf * 0.5, z: e.z + Math.sin(a) * rr * 0.5, vx: Math.cos(a) * rr * 0.55, vy: up, vz: Math.sin(a) * rr * 0.55, drag: 0.32,
-          buoy: rf * 0.05, s0: rf * 0.6, s1: rf * (1.3 + R() * 0.8), max: 14, c: [l * 1.15, l * 0.98, l * 0.82], a0: 0.72, glow: 0.35, delay: tg * 0.6 + R() * 0.5 });
+        emit(SMK, { kind: 'smoke', x: x0 + Math.cos(a) * rr * 0.5, y: y0 + rf * 0.5, z: z0 + Math.sin(a) * rr * 0.5, vx: Math.cos(a) * rr * 0.55, vy: up, vz: Math.sin(a) * rr * 0.55, drag: 0.32, ts,
+          buoy: rf * 0.05, s0: rf * 0.6, s1: rf * (1.3 + R() * 0.8), max: 14, c: [l * 1.15, l * 0.98, l * 0.82], a0: 0.72, glow: 0.35, delay: R() * 0.5 });
       }
       for (let i = 0; i < nM * 0.6; i++) {
         const f = R(), l = 0.12 + R() * 0.05;
-        emit(SMK, { kind: 'dust', x: e.x + (R() - 0.5) * rf * 0.3, y: (nearFloor ? E.floorY : e.y) + rf * 0.1, z: e.z + (R() - 0.5) * rf * 0.3, vx: (R() - 0.5) * rf * 0.1, vy: rf * (0.9 + f * 1.1), vz: (R() - 0.5) * rf * 0.1, drag: 0.4,
-          buoy: rf * 0.1, s0: rf * 0.25, s1: rf * (0.45 + f * 0.4), max: 14, c: [l * 1.05, l, l * 0.85], a0: 0.55, delay: tg * 1.5 + f * 1.5 });
+        emit(SMK, { kind: 'dust', x: x0 + (R() - 0.5) * rf * 0.3, y: (nearFloor ? E.floorY : B.y0) + rf * 0.1, z: z0 + (R() - 0.5) * rf * 0.3, vx: (R() - 0.5) * rf * 0.1, vy: rf * (0.9 + f * 1.1), vz: (R() - 0.5) * rf * 0.1, drag: 0.4, ts,
+          buoy: rf * 0.1, s0: rf * 0.25, s1: rf * (0.45 + f * 0.4), max: 14, c: [l * 1.05, l, l * 0.85], a0: 0.55, delay: tg * 0.5 + f * 1.5 });
       }
     }
-    craterIf();
-    return rf;
+  }
+  // on (or just above) the ground it leaves a crater and throws the ground about
+  function craterOf(B) {
+    const E = env, { e, W } = B, Wc = W * (e.era ? 0.3 : 1), Rc = Math.min(0.5 * Math.cbrt(Wc), E.S * 30);
+    if (E.floorOn && !E.water && B.y0 - E.floorY < 0.6 * Math.cbrt(Wc) && Rc > E.S * 0.02) crater(B.x, B.z, Rc, e.hot);
+  }
+  // a hypervelocity hit: molten metal and plasma sprayed back out of the crater in a cone, and a pinpoint of white light
+  function ejecta(x, y, z, dx, dy, v, En, col) {
+    const E = env, sm = E.sm, g = E.vac ? 0 : 9.8 * sm * sm, red = E.reduce ? 0.5 : 1;
+    const lg = Math.log10(Math.max(En, 1)), n = Math.round(clamp(10 + (lg - 4) * 7, 10, 60) * red * (coarse ? 0.6 : 1));
+    const vej = Math.min(v * 0.45, 2e5), vv = E.manual ? vej * sm : Math.min(vej * sm, E.S * 7);
+    const c = new THREE.Color(col || '#c8c8c8');
+    for (let i = 0; i < n; i++) {
+      const d = rndDir(dx, dy, 1.05), sp = vv * (0.25 + R() * 0.9), hot = R() < 0.7;
+      if (hot) emit(ADD, { kind: 'molten', x, y, z, vx: d.x * sp, vy: d.y * sp, vz: d.z * sp, drag: 0.35, g, s0: Math.max(E.S * 0.0022, Math.min(E.S * 0.006, 0.004 + lg * 0.0004)), max: 0.6 + R() * 1.3, floor: E.floorOn ? E.floorY : null, bounce: 0.1 });
+      else chunk({ x, y, z, vx: d.x * sp * 0.6, vy: d.y * sp * 0.6, vz: d.z * sp * 0.6, s: E.S * (0.0015 + R() * 0.003), color: c.clone().offsetHSL(0, 0, (R() - 0.5) * 0.15), g, glow: 0.9, cool: 1.6, drag: 0.4 });
+    }
+    emit(ADD, { kind: 'flash', x, y, z, vx: 0, vy: 0, vz: 0, s0: E.S * clamp(0.012 + (lg - 4) * 0.006, 0.012, 0.09), max: 0.14, rot: 0, vr: 0 });
   }
   // ---------------------------------------------------------------- craters (scorched bowl decal + thrown earth)
   const craterTex = (() => {
@@ -542,6 +741,7 @@ export function makeFx(o) {
   }
 
   function clear() {
+    for (const B of BL.slice()) killBlast(B);
     ADD.list.length = 0; SMK.list.length = 0; ADD.geo.instanceCount = 0; SMK.geo.instanceCount = 0;
     CH = []; for (const I of IM) I.m.count = 0; chDirty = false;
     SPK = []; spGeo.setDrawRange(0, 0);
@@ -552,8 +752,12 @@ export function makeFx(o) {
     flash.intensity = 0;
   }
   function clearRubble() { CH = CH.filter(c => !c.rest); for (const I of IM) I.m.count = 0; chDirty = true; }
-  function step(dt) {
+  // dt: view time for the particle systems; dS: screen time, for the blasts (see blastStep)
+  function step(dt, dS) {
+    if (dS == null) dS = dt;
+    if (warmN > 0 && --warmN === 0) for (const m of warm) m.visible = false;
     let alive = false;
+    if (BL.length) { for (const B of BL.slice()) if (blastStep(B, dS)) alive = true; blastLight(); }
     if (stepEmitters(dt)) alive = true;
     if (stepSys(ADD, dt)) alive = true;
     if (stepSys(SMK, dt)) alive = true;
@@ -564,6 +768,6 @@ export function makeFx(o) {
     if (flash.intensity > 0.01) { flash.intensity *= Math.exp(-dt * 9); alive = true; } else flash.intensity = 0;
     return alive;
   }
-  const stats = () => ({ add: ADD.list.length, smoke: SMK.list.length, chunks: CH.length, resting: CH.filter(c => c.rest).length, glowing: CH.filter(c => c.glow > 0.05).length, emitters: EMS.length, sparks: SPK.length });
-  return { trail, bb, explode, puff, dust, molten, embers, spark, chunk, emitter, step, clear, clearRubble, stats, rndDir, chunkCap: CH_MAX };
+  const stats = () => ({ add: ADD.list.length, smoke: SMK.list.length, chunks: CH.length, resting: CH.filter(c => c.rest).length, glowing: CH.filter(c => c.glow > 0.05).length, emitters: EMS.length, sparks: SPK.length, blasts: BL.length });
+  return { trail, bb, explode, ejecta, front, blasts: () => BL, puff, dust, molten, embers, spark, chunk, emitter, step, clear, clearRubble, stats, rndDir, chunkCap: CH_MAX };
 }

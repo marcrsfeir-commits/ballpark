@@ -57,6 +57,7 @@
       view: [-0.8, -0.15, 3.0, 2.2], aim: [0.0, 1.0, 0], ammo: 'r762ap', range: 50,
       tests: ['p9', 'r556', 'r308', 'r762ap', 'r50', 'r145', 'rpg7'],
       goal: goal(0.075, 0.57, 2.03, 1.23, 'Cabin'),
+      people: [{ name: 'Driver', pose: 'sitlow', view: 'front', f: 1, s: 1, x: 0.474, y: 0.555 }, { name: 'Passenger', pose: 'sitlow', view: 'front', f: 1, s: 1, x: 1.706, y: 0.555 }],
       parts: [
         ground(-0.8, 3.0, 0.15, 'sand', 'Sand'),
         RR('rubber', -0.02, 0, 0.32, 0.93, 0.12, 'Tyre', G), RR('alu', 0.04, 0.24, 0.2, 0.45, 0.04, 'Wheel', G),
@@ -70,9 +71,9 @@
         R('rha', 0.0, 1.25, 0.075, 0.02, 'Window frame'),
         R('bglass', 0.005, 1.27, 0.07, 0.54, 'Ballistic window (70 mm)'),
         // seats and tunnel
-        R('mild', 0.25, 0.6, 0.004, 0.72, 'Seat frame'), R('foam', 0.254, 0.6, 0.44, 0.72, 'Driver seat'), R('mild', 0.694, 0.6, 0.004, 0.72, 'Seat frame'),
+        R('mild', 0.25, 0.6, 0.004, 0.23, 'Seat frame'), R('foam', 0.254, 0.6, 0.44, 0.21, 'Driver seat'), R('mild', 0.694, 0.6, 0.004, 0.23, 'Seat frame'),
         box('mild', 0.86, 0.549, 0.46, 0.42, 0.005, 'Transmission tunnel'), R('castal', 0.95, 0.56, 0.28, 0.3, 'Transmission'),
-        R('mild', 1.482, 0.6, 0.004, 0.72, 'Seat frame'), R('foam', 1.486, 0.6, 0.44, 0.72, 'Passenger seat'), R('mild', 1.926, 0.6, 0.004, 0.72, 'Seat frame'),
+        R('mild', 1.482, 0.6, 0.004, 0.23, 'Seat frame'), R('foam', 1.486, 0.6, 0.44, 0.21, 'Passenger seat'), R('mild', 1.926, 0.6, 0.004, 0.23, 'Seat frame'),
         // right door
         R('plastic', 2.106, 0.55, 0.004, 0.7, 'Door trim'), R('aramidc', 2.11, 0.55, 0.008, 0.7, 'Spall liner'),
         R('ar500', 2.165, 0.55, 0.0127, 0.7, 'High-hard armour steel (12.7 mm)'), R('alu', 2.1777, 0.55, 0.0025, 0.7, 'Door skin (aluminium)'),
@@ -136,6 +137,7 @@
       view: [-1.4, -0.2, 4.6, 3.0], aim: [-0.05, 1.05, 0], ammo: 'rpg7', range: 100,
       tests: ['r145', 'c30', 'rpg7', 'rpg7vr', 'at4', 'kornet', 'k125'],
       goal: goal(0.72, 0.49, 2.36, 0.92, 'Fighting compartment'),
+      people: [{ name: 'Gunner', pose: 'recline', s: 0.85, x: 1.54, y: 0.67 }, { name: 'Commander', pose: 'recline', s: 0.85, x: 2.72, y: 0.67 }],
       parts: [
         ground(-1.4, 4.6, 0.2, 'sand', 'Sand'),
         R('mild', 0.03, 0.0, 0.58, 0.05, 'Track (ground run)'), R('mild', 0.03, 0.82, 0.58, 0.05, 'Track (top run)'),
@@ -206,6 +208,7 @@
       view: [-1.6, -0.2, 4.2, 3.1], aim: [0.5, 1.3, 0], ammo: 'k88', range: 500,
       tests: ['r145', 'c40', 'cannonball', 'k88', 'pf', 'law', 'rpg7', 'k105'],
       goal: goal(0.76, 0.5, 3.1, 0.88, 'Crew compartment'),
+      people: [{ name: 'Driver', pose: 'sit', s: 1, x: 2.0, y: 0.48 }, { name: 'Loader', pose: 'kneel', s: 0.95, x: 3.2, y: 0.48 }],
       parts: [
         ground(-1.6, 4.2, 0.2, 'snow', 'Snow'),
         RR('mild', 0.25, 0.0, 3.95, 0.95, 0.45, 'Track', G),
@@ -271,6 +274,7 @@
       view: [-1.1, -0.15, 1.9, 1.5], aim: [0.0, 0.585, 0], ammo: 'r50', range: 100,
       tests: ['p9', 'r556', 'r308', 'r50', 'r145', 'rpg7', 'k155'],
       goal: goal(0.66, 0.0, 0.9, 1.0, 'Fighting position'),
+      people: [{ name: 'Soldier', pose: 'crouch', s: 0.85, x: 1.12, y: 0, gear: { helmet: 'aramid' } }],
       parts: (() => {
         const out = [ground(-1.1, 1.9, 0.15, 'soil', 'Ground')];
         const bag = (x, y, w, h) => out.push(RR('linen', x, y, w, h, 0.045, 'Sandbag (burlap)'), RR('sand', x + 0.0015, y + 0.0015, w - 0.003, h - 0.003, 0.0435, 'Sand'));
@@ -278,7 +282,6 @@
           const y = k * 0.13;
           if (k % 2 === 0) { bag(0.0, y, 0.32, 0.13); bag(0.33, y, 0.32, 0.13); } else bag(0.0, y, 0.65, 0.13);
         }
-        out.push(C('gel', 1.0, 0.86, 0.11, 'Soldier', G), RR('gel', 0.88, 0.0, 0.3, 0.74, 0.1, 'Soldier', G));
         return out;
       })(),
     },
@@ -289,13 +292,13 @@
       view: [-1.2, -0.2, 3.9, 3.0], aim: [0.0, 1.1, 0], ammo: 'rpg7', range: 200,
       tests: ['r50', 'r145', 'c30', 'rpg7', 'at4', 'kornet', 'k120', 'k155'],
       goal: goal(2.14, 0.0, 1.7, 2.7, 'Compound'),
+      people: [{ name: 'Soldier', pose: 'stand', s: 0.99, x: 2.465, y: 0, gear: { helmet: 'aramid' } }],
       parts: [
         ground(-1.2, 3.9, 0.2, 'sand', 'Sand'),
         ...box('plastic', 0.0, 0.0, 2.13, 2.21, 0.002, 'Geotextile liner', 'sand', 'Sand fill'),
         R('mild', -0.004, 0.0, 0.004, 2.21, 'Steel mesh', G), R('mild', 2.13, 0.0, 0.004, 2.21, 'Steel mesh', G),
         R('mild', 1.065, 0.0, 0.004, 2.21, 'Mesh divider', G),
         R('mild', 2.9, 0.0, 1.0, 2.6, 'Living container', G),
-        C('gel', 2.45, 1.62, 0.11, 'Soldier', G), RR('gel', 2.32, 0.0, 0.3, 1.5, 0.1, 'Soldier', G),
       ],
     },
     {
@@ -305,11 +308,11 @@
       view: [-0.75, -0.1, 1.55, 1.25], aim: [0.1736, 0.5, 0], ammo: 'r50', range: 50,
       tests: ['p9', 'r556', 'r308', 'r50', 'r50ap', 'c30', 'rpg7', 'k155'],
       goal: goal(0.62, 0.0, 0.9, 0.8, 'Hiding place'),
+      people: [{ name: 'Person', pose: 'crouch', s: 0.8, x: 0.972, y: 0 }],
       parts: [
         ground(-0.75, 1.55, 0.1, 'asphalt', 'Road'),
         P('rconcrete', [[0, 0], [0.61, 0], [0.61, 0.076], [0.48, 0.254], [0.381, 0.813], [0.229, 0.813], [0.13, 0.254], [0, 0.076]], 'Reinforced concrete'),
         ...[[0.09, 0.1], [0.52, 0.1], [0.2, 0.42], [0.41, 0.42], [0.25, 0.74], [0.36, 0.74]].map(([x, y]) => C('mild', x, y, 0.008, 'Rebar', { n: 10 })),
-        C('gel', 0.86, 0.78, 0.1, 'Person', G), RR('gel', 0.74, 0.0, 0.3, 0.68, 0.1, 'Person', G),
       ],
     },
     {
@@ -394,13 +397,13 @@
       view: [-2.6, -0.3, 3.0, 3.6], aim: [0.0, 2.2, 0], ammo: 'musket', range: 50,
       tests: ['longbow', 'musket', 'p9', 'slug', 'r308', 'r50', 'cannonball'],
       goal: goal(0.43, 1.62, 1.1, 1.36, 'Defenders'),
+      people: [{ name: 'Defender', pose: 'kneel', s: 0.93, head: [0.8, 2.75] }],
       parts: [
         ground(-2.6, 3.0, 0.8, 'soil', 'Ground'),
         P('soil', [[-1.2, 0], [0.01, 0], [0.01, 0.5]], 'Earth bank'),
         P('pine', [[0, -0.8], [0.3, -0.8], [0.3, 3.0], [0.15, 3.35], [0, 3.0]], 'Pine log (30 cm)'),
         R('oak', 0.3, 0.6, 0.12, 0.15, 'Cross rail'), R('oak', 0.3, 2.62, 0.12, 0.15, 'Cross rail'),
         R('pine', 0.42, 1.55, 1.3, 0.06, 'Fire step'), R('pine', 1.6, 0.0, 0.12, 1.55, 'Post'),
-        C('gel', 0.8, 2.75, 0.11, 'Defender', G), RR('gel', 0.66, 1.61, 0.3, 1.05, 0.1, 'Defender', G),
       ],
     },
     {
@@ -431,6 +434,7 @@
       view: [-1.25, 0.4, 1.95, 2.15], aim: [0.417, 1.35, 0], ammo: 'chicken', range: 5,
       tests: ['chicken', 'hail', 'golf', 'brick', 'p9', 'r308', 'cannonball'],
       goal: goal(0.85, 1.2, 1.0, 0.45, 'Pilots'),
+      people: [{ name: 'Pilot', pose: 'pilot', s: 0.95, x: 1.55, y: 0.8 }],
       parts: [
         P('plastic', [[-1.23, 0.74], [-1.17, 0.64], [-1.07, 0.56], [-0.92, 0.51], [-0.75, 0.49], [-0.75, 0.99], [-0.92, 0.97], [-1.07, 0.92], [-1.17, 0.84]], 'Radome (fibreglass)'),
         seg('alu', -0.75, 0.49, -0.75, 0.99, 0.004, 'Forward bulkhead'),
@@ -445,7 +449,7 @@
         seg('alu', 0.775, 1.65, 1.95, 1.96, 0.003, 'Fuselage skin'),
         P('plastic', [[0.35, 0.75], [0.95, 0.75], [0.95, 1.17], [0.6, 1.17]], 'Instrument panel'),
         R('alu', 0.2, 0.6, 1.75, 0.02, 'Cockpit floor'),
-        RR('foam', 1.25, 0.62, 0.45, 0.55, 0.06, 'Pilot seat', G), C('gel', 1.35, 1.45, 0.11, 'Pilot', G),
+        P('foam', [[1.3, 0.62], [1.8, 0.62], [1.8, 1.45], [1.68, 1.45], [1.68, 0.795], [1.2, 0.795], [1.2, 0.72], [1.3, 0.72]], 'Pilot seat', G),
       ],
     },
     {
@@ -455,6 +459,7 @@
       view: [-1.9, -0.55, 1.6, 2.1], aim: [-0.744, 0.45, 15], ammo: 'r145', range: 500,
       tests: ['r762x39', 'r50', 'r145', 'c20', 'c25', 'c30', 'rpg7'],
       goal: goal(-0.51, -0.03, 1.02, 1.6, 'Pilot'),
+      people: [{ name: 'Pilot', pose: 'pilot', view: 'front', f: 1, s: 1.1, x: 0, y: 0.15, gear: { helmet: 'aramid' } }],
       parts: [
         P('alu', [...ell(0, 1.15, 0.85, 1.45, 180, 360, 24), ...ell(0, 1.15, 0.8484, 1.4484, 360, 180, 24)], 'Fuselage skin'),
         P('acrylic', [...ell(0, 1.15, 0.55, 0.7, 0, 180, 18), ...ell(0, 1.15, 0.538, 0.688, 180, 0, 18)], 'Canopy (acrylic)'),
@@ -464,7 +469,7 @@
         R('ti', -0.56, -0.06, 0.038, 0.85, 'Titanium side (38 mm)'), R('ti', -0.56, 0.79, 0.025, 0.36, 'Titanium side (25 mm)'),
         R('ti', 0.522, -0.06, 0.038, 0.85, 'Titanium side (38 mm)'), R('ti', 0.535, 0.79, 0.025, 0.36, 'Titanium side (25 mm)'),
         R('aramidc', -0.522, -0.035, 0.008, 1.18, 'Nylon spall curtain'), R('aramidc', 0.514, -0.035, 0.008, 1.18, 'Nylon spall curtain'),
-        R('mild', -0.25, -0.06, 0.5, 0.05, 'Ejection seat', G), RR('gel', -0.2, 0.0, 0.4, 0.95, 0.12, 'Pilot', G), C('gel', 0, 1.15, 0.13, 'Helmet', G),
+        R('mild', -0.25, -0.06, 0.5, 0.21, 'Ejection seat', G),
       ],
     },
     {
@@ -474,6 +479,7 @@
       view: [-1.3, -0.1, 4.0, 3.95], aim: [0.663, 2.0, 180], ammo: 'p9', range: 3,
       tests: ['p9', 'p9hp', 'p22', 'p380', 'pellet', 'bb', 'airsoft'],
       goal: goal(-1.25, 0.6, 1.7, 2.8, 'Open sky'),
+      people: false, // the shot crosses the cabin at head height: nobody sits in its path
       parts: [
         ring('alu', 2.4, 1.9, 1.8784, 1.88, 0, 180, 'Skin (1.6 mm aluminium)', 90),
         ring('alu', 2.4, 1.9, 1.8784, 1.88, 180, 360, 'Skin (1.6 mm aluminium)', 90),
@@ -482,7 +488,7 @@
         R('acrylic', 0.66, 2.15, 0.06, 0.34, 'Window (next row)', G),
         R('cfrp', 0.75, 0.98, 3.4, 0.012, 'Floor panel'), R('alu', 0.75, 0.82, 3.4, 0.16, 'Floor beams', G),
         box('plastic', 0.86, 2.72, 0.85, 0.5, 0.004, 'Overhead bin'),
-        R('foam', 0.95, 0.992, 1.55, 1.05, 'Seat row', G), C('gel', 1.25, 2.25, 0.1, 'Passenger', G),
+        R('foam', 0.95, 0.992, 1.55, 1.05, 'Seat row', G),
         R('alu', 1.2, 0.2, 1.6, 0.6, 'Cargo container', G),
       ],
     },
@@ -493,6 +499,7 @@
       view: [-1.6, -0.35, 1.6, 2.1], aim: [-0.204, 0.0, 70], ammo: 'r762ap', range: 100,
       tests: ['p9', 'r556', 'r762x39', 'r308', 'r762ap', 'r50', 'r145'],
       goal: goal(-0.24, 0.635, 0.48, 0.75, 'Pilot'),
+      people: [{ name: 'Pilot', pose: 'pilot', view: 'front', f: 1, s: 1.0, x: 0, y: 0.71, gear: { helmet: 'aramid' } }],
       parts: [
         shell('alu', rrect(-1.15, 0.0, 2.3, 2.2, 0.5, 4), 0.0012, 'Fuselage skin', 'air', 'Cabin'),
         R('alu', -0.6, 0.0012, 0.004, 0.3, 'Keel beam'), R('alu', 0.6, 0.0012, 0.004, 0.3, 'Keel beam'),
@@ -500,7 +507,6 @@
         R('mild', -0.23, 0.33, 0.025, 0.22, 'Seat strut'), R('mild', 0.205, 0.33, 0.025, 0.22, 'Seat strut'),
         ...stackY(-0.25, 0.63, 0.5, [['foam', 0.06, 'Seat cushion'], ['aramidc', 0.008, 'Aramid backing'], ['b4c', 0.01, 'Boron carbide plate (10 mm)']]),
         R('b4c', -0.27, 0.552, 0.02, 0.5, 'Side armour'), R('b4c', 0.25, 0.552, 0.02, 0.5, 'Side armour'),
-        RR('gel', -0.2, 0.64, 0.4, 0.72, 0.12, 'Pilot', G), C('gel', 0, 1.5, 0.13, 'Helmet', G),
         R('mild', -0.03, 0.33, 0.06, 0.18, 'Cyclic stick', G),
       ],
     },
@@ -526,6 +532,7 @@
       view: [-3.6, -0.9, 3.6, 3.9], aim: [-0.1, 0.0008, 80], ammo: 'debris', range: 0,
       tests: ['meteor', 'debris', 'slingshot', 'p9', 'r308', 'r50'],
       goal: goal(-1.25, 0.33, 2.5, 1.5, 'Crew cabin'),
+      people: [-0.75, 0.75].map(x => ({ name: 'Astronaut', pose: 'pilot', view: 'front', f: 1, s: 1.0, x, y: 0.48 })),
       parts: [
         shell('cfrp', [[-2.5, 0.55], [2.5, 0.55], [1.0, 3.3], [-1.0, 3.3]], 0.03, 'Backshell (tiles on carbon)', 'vacuum', 'Unpressurised gap'),
         shell('alu', [[-2.1, 0.32], [2.1, 0.32], [0.85, 2.95], [-0.85, 2.95]], 0.006, 'Pressure vessel (6 mm Al-Li)', 'air', 'Crew cabin'),
@@ -534,7 +541,7 @@
         ring('cfrp', 0, 6, 5.946, 5.95, 245.4, 294.6, 'Carbon carrier skin', 40),
         ring('honeycomb', 0, 6, 5.916, 5.946, 245.4, 294.6, 'Honeycomb carrier', 40),
         ring('cfrp', 0, 6, 5.912, 5.916, 245.4, 294.6, 'Carbon carrier skin', 40),
-        RR('foam', -1.05, 0.34, 0.6, 1.0, 0.1, 'Crew seat', G), RR('foam', 0.45, 0.34, 0.6, 1.0, 0.1, 'Crew seat', G),
+        R('foam', -1.05, 0.34, 0.6, 0.14, 'Crew seat', G), R('foam', 0.45, 0.34, 0.6, 0.14, 'Crew seat', G),
       ],
     },
     {

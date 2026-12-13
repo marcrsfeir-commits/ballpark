@@ -53,8 +53,17 @@ for (const m of B.LIST) {
   if (w.parts.length > 160) warn(m, `${w.parts.length} parts (keep under ~120 for speed)`);
   for (const p of w.parts) {
     const b = p.bbox;
-    if (!p.bg && (b[2] < v[0] || b[0] > v[2] || b[3] < v[1] || b[1] > v[3])) warn(m, `part "${p.label}" is completely outside the view`);
+    if (!p.bg && !p.raw.who && (b[2] < v[0] || b[0] > v[2] || b[3] < v[1] || b[1] > v[3])) warn(m, `part "${p.label}" is completely outside the view`);
     if (p.label && NONASCII.test(p.label)) err(m, `label "${p.label}" has non-ASCII characters`);
+  }
+  // people: a limb may leave the picture, the person may not
+  const ppl = {};
+  for (const p of w.parts) if (p.raw.who) (ppl[p.raw.who] = ppl[p.raw.who] || []).push(p);
+  for (const k in ppl) {
+    const out = ppl[k].every(p => { const b = p.bbox; return b[2] < v[0] || b[0] > v[2] || b[3] < v[1] || b[1] > v[3]; });
+    if (out) warn(m, `person "${ppl[k][0].label}" is completely outside the view`);
+    const head = ppl[k].find(p => p.raw.zone === 'head');
+    if (head && !out) { const b = head.bbox; if (b[2] < v[0] || b[0] > v[2] || b[3] < v[1] || b[1] > v[3]) warn(m, `${head.label}'s head is outside the view`); }
   }
   if (!m.aim) continue;
   // fire default + tests

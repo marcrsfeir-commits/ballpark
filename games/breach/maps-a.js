@@ -113,6 +113,7 @@
       view: [-0.32, -0.04, 1.18, 0.96], aim: [0.36, 0.6, -60], ammo: 'p9', range: 3,
       tests: ['paintball', 'p22', 'p9', 'birdshot', 'buck', 'r556', 'longbow'],
       goal: goal(0.03, 0.005, 1.15, 0.26, 'Under the bed'),
+      people: [{ name: 'Child', pose: 'prone', s: 0.85, x: 0.8, y: 0.004 }],
       parts: (() => {
         const out = [ground(-0.32, 1.18, 0.04, 'oak', 'Floorboards')];
         out.push(R('oak', -0.06, 0.0, 0.06, 0.95, 'Headboard leg'), R('plywood', -0.05, 0.3, 0.04, 0.62, 'Headboard'));
@@ -189,6 +190,7 @@
       view: [-0.62, 0.55, 0.88, 1.6], aim: [0.0, 1.3, 0], ammo: 'p9', range: 4,
       tests: ['pellet', 'p22', 'p380', 'p9', 'p45', 'birdshot', 'buck', 'r556'],
       goal: goal(0.08, 0.56, 0.78, 1.02, 'Hallway'),
+      people: [{ name: 'Resident', pose: 'stand', x: 0.35, y: 0 }],
       parts: (() => {
         const out = [];
         out.push(R('plywood', 0.0, 0.0, 0.008, 2.05, 'Decor panel (8 mm MDF)'));
@@ -215,6 +217,7 @@
       view: [-0.42, -0.05, 1.42, 1.15], aim: [0.0, 0.47, 0], ammo: 'p9', range: 5,
       tests: ['pellet', 'p22', 'p9', 'p45', 'r556', 'r308', 'slug', 'buck'],
       goal: goal(0.93, 0.0, 0.48, 0.92, 'Behind the island'),
+      people: [{ name: 'Resident', pose: 'crouch', s: 0.8, x: 1.3, y: 0 }],
       parts: [
         ground(-0.42, 1.42, 0.05, 'concrete', 'Tiled floor'),
         // granite top with overhang on the dining side
@@ -277,6 +280,7 @@
       view: [-1.0, -0.08, 1.5, 1.8], aim: [0.0, 1.3, 0], ammo: 'p9', range: 5,
       tests: ['airsoft', 'paintball', 'baseball', 'pellet', 'p22', 'p9hp', 'buck', 'r556'],
       goal: goal(0.12, 0.0, 1.35, 1.78, 'Next bedroom'),
+      people: [{ name: 'Resident', pose: 'stand', f: 1, x: 0.27, y: 0 }, { name: 'Sleeper', pose: 'prone', view: 'front', f: 1, x: 0.925, y: 0.545 }],
       parts: [
         ground(-1.0, 1.5, 0.08, 'concrete', 'Floor slab'),
         R('pine', 0.0125, 0.0, 0.089, 0.038, 'Bottom plate (38x89 pine)'),
@@ -321,6 +325,7 @@
       view: [-0.8, -0.08, 1.2, 1.42], aim: [0.0, 0.95, 0], ammo: 'r556', range: 30,
       tests: ['p9', 'p44', 'buck', 'slug', 'r556', 'r308', 'r50'],
       goal: goal(0.235, 0.0, 0.94, 1.4, 'Living room'),
+      people: [{ name: 'Resident', pose: 'sit', s: 0.95, x: 0.95, y: 0.14 }],
       parts: (() => {
         const out = [ground(-0.8, 1.2, 0.08, 'soil', 'Ground'), R('concrete', -0.05, -0.08, 0.35, 0.2, 'Foundation', { bg: true })];
         out.push(R('brick', 0.0, 0.12, 0.09, 1.4, 'Brick veneer (90 mm)'));
@@ -345,6 +350,7 @@
       view: [-0.6, 0.76, 0.92, 1.86], aim: [0.078, 1.35, 0], ammo: 'golf', range: 12,
       tests: ['airsoft', 'paintball', 'golf', 'pellet', 'p22', 'p9', 'buck'],
       goal: goal(0.11, 0.93, 0.8, 0.8, 'Living room'),
+      people: [{ name: 'Resident', pose: 'stand', x: 0.55, y: 0 }],
       parts: [
         // wall below and above the window
         R('brick', 0.0, 0.76, 0.1, 0.1, 'Outer brick'), R('cmu', 0.15, 0.76, 0.1, 0.14, 'Inner block'), R('drywall', 0.25, 0.76, 0.013, 0.14, 'Plaster'),
@@ -509,6 +515,7 @@
       view: [-1.0, -0.1, 1.8, 2.0], aim: [0.0, 1.25, 0], ammo: 'r556', range: 30,
       tests: ['p9', 'p44', 'slug', 'r556', 'r308', 'r338', 'r50'],
       goal: goal(0.82, 0.0, 0.95, 1.95, 'Ice hotel room'),
+      people: [{ name: 'Guest', pose: 'prone', view: 'front', f: 1, x: 1.35, y: 0.515 }],
       parts: (() => {
         const out = [ground(-1.0, 1.8, 0.1, 'snow', 'Packed snow')];
         for (let k = 0; k < 4; k++) {

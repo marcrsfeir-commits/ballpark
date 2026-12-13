@@ -159,7 +159,7 @@ const GAMES = [
   },
   {
     id: 'breach', name: 'BREACH', path: 'games/breach/', insp: 'original 3D armour sandbox',
-    blurb: 'Stack armour plates or load a real target, from a car door to a tank, and fire anything from a dart to a 120 mm rod, at any speed you like. Watch it in 3D slow motion.',
+    blurb: 'Load a real target, from a car door to a tank, with crash-test dummies inside, and fire anything from a dart to a 120 mm rod at any speed. Slow it down a billion times and see what the armour saved them from.',
     bg: 'linear-gradient(160deg,#2b2520 0%,#121418 70%)', accent: '#ff7a1a', onAccent: '#2a1200', glow: 'rgba(255,122,26,.3)',
     art: `<svg viewBox="0 0 110 80" aria-hidden="true"><rect x="0" y="70" width="110" height="10" fill="#3a332c"/>
       <rect x="76" y="24" width="29" height="40" fill="none" stroke="#ffd23f" stroke-width="1.4" stroke-dasharray="3 2.5"/>
