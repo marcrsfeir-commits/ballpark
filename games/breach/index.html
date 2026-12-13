@@ -33,8 +33,10 @@
         <button class="vb" type="button" data-view="front" aria-label="View from the gun">Gun</button>
         <button class="vb" type="button" data-view="back" aria-label="View from behind the target">Exit</button>
         <button class="vb" type="button" data-view="top" aria-label="View from above">Top</button>
+        <button class="vb tog" type="button" id="bcamBtn" aria-pressed="false" aria-label="Bullet cam: ride right next to the round">Bullet</button>
         <span class="vsep" aria-hidden="true"></span>
         <button class="vb tog" type="button" id="cutBtn" aria-pressed="false">Cutaway</button>
+        <button class="vb tog" type="button" id="dioBtn" aria-pressed="true" hidden>Scene</button>
       </div>
       <div class="pop" id="pop" hidden aria-live="polite"></div>
       <div class="timebar" id="timebar" role="group" aria-label="Slow motion">
@@ -103,7 +105,7 @@
           <button class="btn ghost" id="replay" type="button" disabled>Replay</button>
           <button class="btn ghost" id="reset" type="button" disabled>Repair</button>
         </div>
-        <p class="keys">Space fire / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / V camera / T target / A round</p>
+        <p class="keys">Space fire / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round</p>
       </section>
 
       <section class="controls" id="dailyCtl" hidden>

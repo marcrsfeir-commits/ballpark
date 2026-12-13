@@ -316,7 +316,7 @@ const st = {
   mode: 'sandbox', src: 'bench', preset: null, map: null, world: null, rawIdx: null, edits: {},
   bench: normBench(store.get('bench', { plates: STACKS[0].plates })),
   ammo: null, range: 10, aim: [0, 0, 0], aimZ: 0, res: null, play: null, lastRes: null,
-  vSet: null, muted: !!store.get('muted', false), cut: { bench: !!store.get('cutB', false), preset: store.get('cutP', true) !== false }, daily: null,
+  vSet: null, muted: !!store.get('muted', false), cut: { bench: !!store.get('cutB', false), preset: store.get('cutP', true) !== false }, dress: store.get('dress', true) !== false, bcam: false, daily: null,
 };
 const stats = Object.assign({ shots: 0, breached: [], held: [] }, store.get('stats', {}));
 const TC = st.tc = { auto: store.get('tAuto', true) !== false, F: clamp(+store.get('tF', 1e4) || 1e4, 1, 1e12), paused: false };
@@ -449,9 +449,11 @@ function loadTarget(o) {
   if (st.src === 'bench' && !o.keepAim) st.aim[0] = 0;
   st.lastRes = null; st.res = null; limitTok++;
   if (V) {
-    V.setTarget({ world: st.world, def: st.map, src: st.src, plates: st.bench.plates, depth: st.src === 'bench' ? 1 : depthFor(st.map.view), floorY: st.src === 'bench' ? 0 : st.map.view[1], scene: st.map.scene, vacuum: st.world.vac });
+    V.setDress(st.dress);
+    V.setTarget({ edited: st.src === 'preset' && Object.keys(st.edits).length > 0, world: st.world, def: st.map, src: st.src, plates: st.bench.plates, depth: st.src === 'bench' ? 1 : depthFor(st.map.view), floorY: st.src === 'bench' ? 0 : st.map.view[1], scene: st.map.scene, vacuum: st.world.vac });
     V.setCut(st.cut[st.src === 'bench' ? 'bench' : 'preset'], st.aimZ);
     if (!o.keepCam) V.view('default', null, true);
+    if (st.bcam) { V.bulletCam(true, roundSize().Lr); bcamK = ''; }
   }
   $('results').hidden = true; $('pop').hidden = true;
   syncTargetUI();
@@ -524,6 +526,11 @@ function syncTargetUI() {
   if (bench) renderPlates(); else { $('inspSum').textContent = Object.keys(st.edits).length ? '(edited)' : ''; if ($('inspect').open) renderParts(); }
   const cb = $('cutBtn'), on = st.cut[bench ? 'bench' : 'preset'];
   cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false');
+  // the Scene toggle: only for targets that have a diorama (and not while their parts are edited)
+  const db = $('dioBtn'), canD = !!(V && !bench && V.hasDress(st.preset.id));
+  db.hidden = !canD; db.disabled = canD && Object.keys(st.edits).length > 0;
+  db.classList.toggle('on', st.dress); db.setAttribute('aria-pressed', st.dress ? 'true' : 'false');
+  db.title = db.disabled ? 'The scene is off while parts are edited' : 'Show the whole place around the target';
 }
 function renderPlates() {
   const ol = $('plates'), P = st.bench.plates;
@@ -725,8 +732,57 @@ let aimInfo = null;
 function updateAim() {
   if (!st.world) return;
   aimInfo = firstSolid();
-  if (V) V.setAim(st.play || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit });
+  if (V) V.setAim(st.play || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit, noLine: st.bcam });
+  if (V && st.bcam && !st.play) { const k = bcamKey(); if (k !== bcamK) { bcamK = k; bcamPreview(); } }
   hud(); kick();
+}
+// ------------------------------------------------------------------ bullet cam
+// the camera rides a few round-lengths behind and beside the round, so it fills the frame and the target comes at you;
+// after the hit it eases out to the side to watch it go in. Before the shot, the round waits at the start of the run.
+let bcamK = '';
+const TWIST = 0.25; // one turn of rifling per 25 cm of travel (about 1 in 10 inches)
+const SPUN = new Set(['bullet', 'hp', 'ap']);
+function bcamKey() { return [st.src, st.map && st.map.id, st.ammo && st.ammo.id, st.vSet, st.range, st.aim.join(','), st.aimZ].join('|'); }
+function roundSize(spec) {
+  const sp = spec || prep(), art = sp.art || 'pellet', D = sp.d || 0.005;
+  const L = ROUND_ART.has(art) ? D : visLen(art, sp.L || sp.m / ((sp.rho || 8000) * Math.PI * D * D / 4), D);
+  const Lr = clamp(Math.max(L, D), 1e-4, 60);
+  return { art, L: isFinite(L) ? L : D, D, Lr };
+}
+function airMach(v) { return !st.world.vac && !(st.world.medium && st.world.medium.id === 'water') ? v / 343 : 0; }
+function chasePose(x, y, z, a, Lr, b) {
+  // b = 0: riding just behind and beside the round; 1: pulled out to the side, watching it go in
+  const dx = Math.cos(a), dy = Math.sin(a), nx = -dy, ny = dx;
+  const back = Lr * (2.1 + 1.9 * b), side = Lr * (3.3 + 5.2 * b), up = Lr * (0.75 + 1.2 * b), ahead = Lr * (0.35 + 1.0 * b);
+  return { pos: [x - dx * back + nx * up, y - dy * back + ny * up, z + side], tgt: [x + dx * ahead, y + dy * ahead, z] };
+}
+function bcamPreview(how) {
+  if (!V || !st.bcam || st.play || !aimInfo || !st.world) return;
+  const r = roundSize(), pa = prep();
+  V.bulletCam(true, r.Lr);
+  const dl = Math.hypot(aimInfo.dx, aimInfo.dy) || 1, ux = aimInfo.dx / dl, uy = aimInfo.dy / dl;
+  const hx = aimInfo.hit ? aimInfo.hit[0] : st.aim[0], hy = aimInfo.hit ? aimInfo.hit[1] : st.aim[1];
+  const run = Math.hypot(hx - aimInfo.sx, hy - aimInfo.sy);
+  const back = Math.min(run * 0.7, Math.max(r.Lr * 30, V.S * 0.05));
+  const x = hx - ux * back, y = hy - uy * back, a = Math.atan2(uy, ux);
+  const ap = Phys.approach(pa, st.aim[2], st.ammo.fixed ? 0 : st.range, st.world.vac);
+  V.preview({ art: r.art, x, y, z: st.aimZ, ang: a, L: r.L, D: r.D, hero: true, mach: airMach(ap.ok ? ap.v : pa.v) });
+  V.setMotes({ x0: aimInfo.sx, y0: aimInfo.sy, x1: hx + ux * r.Lr * 4, y1: hy + uy * r.Lr * 4, z: st.aimZ, L: r.Lr });
+  bcamDetail(hx, hy, ux, uy, r.Lr);
+  const c = chasePose(x, y, st.aimZ, a, r.Lr, 0);
+  V.bcamPose(c.pos, c.tgt, how || 'tween');
+}
+function bcamDetail(hx, hy, ux, uy, Lr) {
+  const s = Math.min(Lr * 45, V.S * 0.6);
+  V.capDetail({ cx: hx + ux * s * 0.22, cy: hy + uy * s * 0.22, s });
+}
+function toggleBcam(on) {
+  if (!V) return;
+  st.bcam = on == null ? !st.bcam : !!on;
+  const b = $('bcamBtn'); b.classList.toggle('on', st.bcam); b.setAttribute('aria-pressed', st.bcam);
+  if (st.bcam) { bcamK = ''; if (!st.play) updateAim(); else V.bulletCam(true, roundSize().Lr); }
+  else { V.bulletCam(false); updateAim(); V.resetFollow(); V.view(VIEWS[viewIdx], { x: st.aim[0], y: st.aim[1], z: st.aimZ }); }
+  kick();
 }
 const penCache = new Map();
 function penAt(a, v) { const k = a.id + '|' + Math.round(v); if (!penCache.has(k)) { let p = 0; try { p = Phys.rhaPen(PREP[a.id], v); } catch (e) { p = 0; } penCache.set(k, p); } return penCache.get(k); }
@@ -788,9 +844,17 @@ function refresh() {
   V.endProj(); V.setFrags([]);
   updateAim();
 }
+// the physics length is a solid slug of the same mass. A real jacketed bullet is longer (copper is lighter, the nose is
+// hollow under the jacket), so it is drawn about 1.3 x (pistol) to 1.5 x (rifle) longer; missiles, rockets and shells are
+// mostly air and motor, so they get at least their real length-to-calibre ratio
+const MIN_LD = { missile: 8, rpg: 6, pf: 3, shell: 4 };
+function visLen(art, L, D) {
+  if (SPUN.has(art)) L *= clamp(1.1 + 0.15 * L / D, 1.25, 1.6);
+  return MIN_LD[art] ? Math.max(L, D * MIN_LD[art]) : L;
+}
 function projOf(tr, q, z) {
   const art = tr.role === 'pellet' || (tr.spec && !tr.spec.art) ? 'pellet' : SA.artOf(tr);
-  const D = q.D || tr.D0, L = ROUND_ART.has(art) ? D : (q.L || tr.L0 || D);
+  const D = q.D || tr.D0, L = ROUND_ART.has(art) ? D : visLen(art, q.L || tr.L0 || D, D);
   return { key: 't' + tr.id, art, x: q.x, y: q.y, z, ang: q.a, L, D, tumbled: !!q.tu && !ROUND_ART.has(art), minVis: tr.role === 'pellet' ? 0.009 : 0.022 };
 }
 function showEmbedded(res) {
@@ -1026,6 +1090,15 @@ function startPlay(res, onDone) {
   clk.t0 = st.play.tHit; clk.t = st.play.t; TC.paused = false;
   V.setPaths(pathTracks.map(tr => tr.pts.map((p, i) => [p.x, p.y, zAtIdx(tr, i)])));
   V.resetFollow(); V.setAim(null); V.damageReset(); V.setLive(true);
+  if (st.bcam) {
+    // the run-up to the hit, slowed to a few seconds whatever the speed, so the target comes at you
+    const mt = res.tracks.find(t => t.role === 'main') || res.tracks.find(t => t.role === 'pellet');
+    const r = roundSize(mt && mt.spec && mt.spec.d ? mt.spec : null), p = st.play;
+    const p0 = mt && mt.pts[0], run = p0 && hit ? Math.hypot(hit.x - p0.x, hit.y - p0.y) : 0;
+    const Tw = clamp(run / (V.S * 0.08), 2.5, 5), span = p.tHit - p.t;
+    p.bc = { Lr: r.Lr, rate: span > 0 && !reduce ? span / Tw : 0, spin: 0, last: null, b: 0 }; p.bc.run = p.bc.rate > 0;
+    V.bulletCam(true, r.Lr); V.preview(null);
+  }
   const before = {}; for (const g of res.after ? res.after.groups : []) if (g.inj) before[g.i] = g.inj.before;
   V.peopleStart(res.shot, before);
   $('pop').hidden = true; $('stageTip').classList.add('gone');
@@ -1115,7 +1188,11 @@ function frame(now) {
   const p = st.play, dS = TC.paused ? 0 : dt;
   if (p) {
     let t, done;
-    if (TC.auto) {
+    if (p.bc && p.bc.run) {
+      t = Math.min(p.tHit, p.t + dS * p.bc.rate); done = false; p.feff = 1 / p.bc.rate;
+      if (t >= p.tHit) p.bc.run = false;
+      p.T = invTime(p.tl, t);
+    } else if (TC.auto) {
       p.T += dS;
       t = simTime(p.tl, Math.min(p.T, p.tl.total));
       const f = autoFactor(p.tl, Math.min(p.T, p.tl.total)); if (f) p.feff = f;
@@ -1145,7 +1222,7 @@ function drawShot(p, t, dt) {
   capRefresh(t);
   V.beginProj();
   const fr = [];
-  let focus = null;
+  let focus = null, focusA = 0;
   const tTail = TC.auto ? simTime(p.tl, Math.max(0, Math.min(p.T, p.tl.total) - 0.06)) : Math.max(p.tl.ts[0], t - Math.min(0.03 / TC.F, 2e-4));
   for (const tr of p.res.tracks) {
     const q = trackAt(tr, t); if (!q) continue;
@@ -1154,7 +1231,7 @@ function drawShot(p, t, dt) {
     if (role === 'main' || role === 'pellet' || role === 'jet') {
       const pi = p.pathIdx.get(tr.id);
       if (pi != null) V.pathTo(pi, q.i, q.x, q.y, z);
-      if (role === 'main' || role === 'jet') focus = [q.x, q.y, z];
+      if (role === 'main' || role === 'jet') { focus = [q.x, q.y, z]; const fa = q.b ? Math.atan2(q.b.y - q.q.y, q.b.x - q.q.x) : q.q.a; if (isFinite(fa)) focusA = fa; }
       if (q.done && !(role !== 'jet' && tr.end === 'stopped')) continue;
       const a = q.b ? Math.atan2(q.b.y - q.q.y, q.b.x - q.q.x) : q.q.a;
       if (role === 'jet') { const p0 = tr.pts[0]; V.proj({ key: 'j' + tr.id, jet: { x: p0.x, y: p0.y }, x: q.x, y: q.y, z, ang: a, D: tr.D0 || 0.003 }); }
@@ -1163,6 +1240,15 @@ function drawShot(p, t, dt) {
         // fast enough to light up the air: a glow around it and a plasma streak behind
         const vq = q.q.v || 0, air = !st.world.vac && !(st.world.medium && st.world.medium.id === 'water');
         o.v = vq; o.glow = air && !q.done ? clamp((vq - 2500) / 7500, 0, 1) : 0;
+        if (p.bc && role === 'main') {
+          o.hero = true; o.mach = air && !q.done ? vq / 343 : 0;
+          if (SPUN.has(o.art) && !q.done) {
+            // rifling spin, tied to the distance travelled but never faster than 2 turns a second on screen
+            const ls = p.bc.last; if (ls) p.bc.spin += Math.min(Math.hypot(q.x - ls[0], q.y - ls[1]) / TWIST * 6.2832, 12.566 * dt);
+            p.bc.last = [q.x, q.y];
+          }
+          o.spin = p.bc.spin;
+        }
         V.proj(o);
         if (o.glow > 0) {
           const pv = p.trail.get(tr.id);
@@ -1177,7 +1263,14 @@ function drawShot(p, t, dt) {
     }
   }
   V.endProj(); V.setFrags(fr);
-  if (p.cine && focus) {
+  if (p.bc && focus) {
+    if (!p.cine) { if (!p.bc.held && p.hit) { p.bc.held = true; const c = chasePose(p.hit.x, p.hit.y, st.aimZ, focusA, p.bc.Lr, 1); V.bcamPose(c.pos, c.tgt); } }
+    else {
+      if (t >= p.tHit) p.bc.b = Math.min(1, p.bc.b + dt / 0.9);
+      const b = p.bc.b * p.bc.b * (3 - 2 * p.bc.b), c = chasePose(focus[0], focus[1], focus[2], focusA, p.bc.Lr, b);
+      V.bcamPose(c.pos, c.tgt);
+    }
+  } else if (p.cine && focus) {
     const pre = p.hit && t < p.hit.t;
     const Vw = st.world.view, mx = (Vw[2] - Vw[0]) * 0.08, my = (Vw[3] - Vw[1]) * 0.08;
     const fp = pre ? [p.hit.x, p.hit.y, st.aimZ] : p.hold && t > p.hold.t ? [p.hold.x, p.hold.y, st.aimZ] : [clamp(focus[0], Vw[0] - mx, Vw[2] + mx), clamp(focus[1], Vw[1] - my, Vw[3] + my), focus[2]];
@@ -1513,7 +1606,7 @@ gl.addEventListener('pointermove', e => {
 gl.addEventListener('pointerleave', () => $('stageTip').classList.add('gone'));
 const VIEWS = ['default', 'side', 'front', 'back', 'top'];
 let viewIdx = 0;
-function setView(name) { if (!V) return; viewIdx = Math.max(0, VIEWS.indexOf(name)); V.resetFollow(); V.view(name, { x: st.aim[0], y: st.aim[1], z: st.aimZ }); kick(); }
+function setView(name) { if (!V) return; if (st.bcam) { st.bcam = false; $('bcamBtn').classList.remove('on'); $('bcamBtn').setAttribute('aria-pressed', 'false'); V.bulletCam(false); updateAim(); } viewIdx = Math.max(0, VIEWS.indexOf(name)); V.resetFollow(); V.view(name, { x: st.aim[0], y: st.aim[1], z: st.aimZ }); kick(); }
 for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => setView(b.dataset.view);
 function toggleCut() {
   if (!V) return;
@@ -1523,6 +1616,13 @@ function toggleCut() {
   syncTargetUI(); refresh();
 }
 $('cutBtn').onclick = toggleCut;
+$('bcamBtn').onclick = () => toggleBcam();
+function toggleDress() {
+  if (!V || st.play) return;
+  st.dress = !st.dress; store.set('dress', st.dress);
+  loadTarget({ keepAim: true });
+}
+$('dioBtn').onclick = toggleDress;
 // ------------------------------------------------------------------ slow motion
 // Auto: the game paces each shot, stretched where things happen. Manual: one clock for the round, the blasts, the
 // heat, the rubble and the smoke alike, F times slower than real time (1 = real time, 1e12 = a trillion times slower).
@@ -1586,6 +1686,8 @@ document.addEventListener('keydown', e => {
   }
   const k = e.key.toLowerCase();
   if (k === 'c') { toggleCut(); return; }
+  if (k === 'n') { if (!$('dioBtn').hidden && !$('dioBtn').disabled) toggleDress(); return; }
+  if (k === 'b') { toggleBcam(); return; }
   if (k === 'p') { togglePause(); return; }
   if (k === ',' || k === '<') { nudgeSlow(0.25); return; }
   if (k === '.' || k === '>') { nudgeSlow(-0.25); return; }

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as SA from './section.js';
 import { makeFx } from './fx3d.js';
+import { DIORAMAS, applyLook, batcher, mergeGeos, worldUV, T as DT } from './diorama.js';
 
 const Phys = self.BreachPhys;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -101,22 +102,34 @@ for (int i = 0; i < ${NH}; i++) {
   } else if (kind > 0.5) { float a = smoothstep(480.0, 600.0, Tp) * 0.93; if (a > bTint) { bTint = a; bTintC = vec3(0.045, 0.038, 0.034); } }
   else { float a = smoothstep(520.0, 950.0, Tp) * 0.5; if (a > bTint) { bTint = a; bTintC = vec3(0.12, 0.11, 0.1); } }
 }`;
-function addDamage(mat) {
+// close-range grain: smooth value noise in world space, faded in only within uDet of the camera (a few per cent of the
+// scene size), so a surface seen from centimetres away in the bullet cam is not a few smeared texels
+const DETAIL = { value: 0.5 };
+const FRAG_GRAIN = `uniform float uDet;
+float bH13(vec3 p3) { p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
+float bVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(bH13(i), bH13(i + vec3(1, 0, 0)), f.x), mix(bH13(i + vec3(0, 1, 0)), bH13(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(bH13(i + vec3(0, 0, 1)), bH13(i + vec3(1, 0, 1)), f.x), mix(bH13(i + vec3(0, 1, 1)), bH13(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+`;
+const GRAIN = `
+  if (uDet > 0.0) { float bFz = 1.0 - smoothstep(uDet * 0.3, uDet, length(vViewPosition));
+    if (bFz > 0.001) { float bN = bVN(vWP * 650.0) * 0.6 + bVN(vWP * 2100.0) * 0.4; diffuseColor.rgb *= 1.0 + bFz * (bN - 0.5) * 0.34; } }`;
+function addDamage(mat, U0) {
   const arr = n => Array.from({ length: n }, () => new THREE.Vector4());
-  const U = { uCA: { value: arr(NC) }, uCB: { value: arr(NC) }, uNC: { value: 0 }, uSp: { value: arr(NS) }, uSk: { value: arr(NS) }, uNS: { value: 0 }, uDP: { value: arr(ND) }, uDD: { value: arr(ND) }, uND: { value: 0 },
+  const U = U0 || { uCA: { value: arr(NC) }, uCB: { value: arr(NC) }, uNC: { value: 0 }, uSp: { value: arr(NS) }, uSk: { value: arr(NS) }, uNS: { value: 0 }, uDP: { value: arr(ND) }, uDD: { value: arr(ND) }, uND: { value: 0 },
     uHt: { value: arr(NH) }, uHk: { value: arr(NH) }, uNH: { value: 0 }, uRigI: { value: new THREE.Matrix4() } };
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, U);
+    Object.assign(sh.uniforms, U); sh.uniforms.uDet = DETAIL;
     sh.vertexShader = VERT_HEAD + sh.vertexShader
       .replace('#include <beginnormal_vertex>', VERT_NORMAL)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += bDisp;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n  vWP = (uRigI * modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = FRAG_HEAD + sh.fragmentShader
+    sh.fragmentShader = FRAG_HEAD + FRAG_GRAIN + sh.fragmentShader
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + FRAG_CUT)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, bTintC, bTint);\n  diffuseColor.rgb *= (1.0 - 0.5 * bRing) * (1.0 - 0.72 * bDark);')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, bTintC, bTint);\n  diffuseColor.rgb *= (1.0 - 0.5 * bRing) * (1.0 - 0.72 * bDark);' + GRAIN)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += bGlow;');
   };
-  mat.customProgramCacheKey = () => 'breach-dmg-4';
+  mat.customProgramCacheKey = () => 'breach-dmg-5';
   return U;
 }
 
@@ -214,6 +227,50 @@ const ART_SHAPE = {
 };
 const FINS = { rod: [0.12, 3.2, 0.06], arrow: [0.14, 5, 0.04], bolt: [0.12, 4, 0.05], dart: [0.16, 5, 0.04], pubdart: [0.25, 4, 0.04], rpg: [0.16, 2.2, 0.05], pf: [0.18, 2.6, 0.05], missile: [0.12, 2.2, 0.05], cruise: [0.1, 2.0, 0.05], bomb: [0.18, 1.7, 0.05], penbomb: [0.16, 1.5, 0.05] };
 const projGeoCache = {};
+// close-up noses: the coarse profiles above, with the curved part resampled smooth (the bullet cam gets within a few mm)
+function smoothProfile(shape) {
+  const P = PROFILES[shape];
+  if (shape === 'ogive') {
+    const out = [[0, 0], [0.44, 0], [0.5, 0.035], [0.5, 0.55]];
+    for (let i = 1; i <= 30; i++) { const u = i / 30; out.push([i === 30 ? 0 : 0.5 * Math.pow(1 - Math.pow(u, 2.1), 0.6), 0.55 + 0.45 * u]); }
+    return out;
+  }
+  if (shape === 'hp') {
+    const out = [[0, 0], [0.42, 0], [0.5, 0.05], [0.5, 0.62]];
+    for (let i = 1; i <= 14; i++) { const u = i / 14; out.push([0.5 - 0.1 * Math.pow(u, 1.8), 0.62 + 0.38 * Math.sin(u * Math.PI / 2)]); }
+    return out.concat([[0.22, 0.97], [0, 0.93]]);
+  }
+  return P;
+}
+// a fired jacketed bullet: copper, fine turning marks, the six rifling grooves engraved along the bearing surface with
+// the barrel's twist, a knurled cannelure, and the lead core showing at the base (u = round the bullet, v = base to nose)
+let jacketMat = null;
+function jacket() {
+  if (jacketMat) return jacketMat;
+  const t = canvasTex(512, 512, (g, w, h) => {
+    const R = Phys.rng('jacket');
+    const gr = g.createLinearGradient(0, 0, w, 0);
+    for (let i = 0; i <= 8; i++) gr.addColorStop(i / 8, i % 2 ? '#d98a52' : '#c9773f');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 420; i++) { const y = R() * h; g.strokeStyle = 'rgba(' + (R() < 0.5 ? '255,220,190' : '90,40,10') + ',' + (0.05 + R() * 0.08) + ')'; g.lineWidth = 0.6 + R(); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const vy = v => h * (1 - v);
+    // engraving: six land marks, each a slanted band with a bright raised edge
+    for (let k = 0; k < 6; k++) {
+      const u0 = (k / 6 + 0.03) * w, du = w * 0.045, tw = w * 0.025;
+      g.fillStyle = 'rgba(70,30,8,.55)'; g.beginPath(); g.moveTo(u0, vy(0.04)); g.lineTo(u0 + du, vy(0.04)); g.lineTo(u0 + du + tw, vy(0.56)); g.lineTo(u0 + tw, vy(0.56)); g.fill();
+      g.strokeStyle = 'rgba(255,214,170,.7)'; g.lineWidth = 2; g.beginPath(); g.moveTo(u0 + du, vy(0.04)); g.lineTo(u0 + du + tw, vy(0.56)); g.stroke();
+      for (let j = 0; j < 14; j++) { const v = 0.06 + R() * 0.48, x = u0 + (v - 0.04) / 0.52 * tw + R() * du; g.strokeStyle = 'rgba(60,25,5,.4)'; g.lineWidth = 0.7; g.beginPath(); g.moveTo(x, vy(v)); g.lineTo(x + tw * 0.15, vy(v + 0.06)); g.stroke(); }
+    }
+    g.fillStyle = 'rgba(60,28,8,.6)'; g.fillRect(0, vy(0.24), w, h * 0.05);
+    for (let x = 0; x < w; x += 6) { g.fillStyle = 'rgba(255,200,160,.35)'; g.fillRect(x, vy(0.235), 2, h * 0.04); }
+    g.fillStyle = '#6b6f73'; g.fillRect(0, vy(0.004), w, h * 0.004 + 2);
+  });
+  t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
+  jacketMat = new THREE.MeshStandardMaterial({ map: t, color: '#ffffff', metalness: 0.88, roughness: 0.3 });
+  jacketMat.userData.shared = true;
+  return jacketMat;
+}
+const JACKETED = new Set(['bullet', 'hp', 'ap']);
 function projParts(art) {
   if (projGeoCache[art]) return projGeoCache[art];
   const col = SA.ART_COL[art] || '#c9823f';
@@ -222,12 +279,21 @@ function projParts(art) {
   const out = [];
   const shape = ART_SHAPE[art];
   if (shape) {
-    const pts = PROFILES[shape].map(p => new THREE.Vector2(p[0], p[1]));
-    const g = new THREE.LatheGeometry(pts, 20); g.rotateZ(-Math.PI / 2); g.translate(-1, 0, 0); g.computeVertexNormals();
-    g.userData.shared = true; out.push([g, mat]);
-    if (art === 'ap' || art === 'shell') {
-      const tipMat = new THREE.MeshStandardMaterial({ color: art === 'ap' ? '#1d1d1f' : '#c9823f', metalness: 0.6, roughness: 0.45 }); tipMat.userData.shared = true;
-      const band = new THREE.CylinderGeometry(0.505, 0.505, art === 'ap' ? 0.12 : 0.07, 20); band.rotateZ(-Math.PI / 2); band.translate(art === 'ap' ? -0.2 : -0.72, 0, 0); band.userData.shared = true;
+    const pts = smoothProfile(shape).map(p => new THREE.Vector2(p[0], p[1]));
+    const g = new THREE.LatheGeometry(pts, 56);
+    { const pp = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < pp.count; i++) uv.setY(i, pp.getY(i)); }
+    g.rotateZ(-Math.PI / 2); g.translate(-1, 0, 0); g.computeVertexNormals();
+    g.userData.shared = true; out.push([g, JACKETED.has(art) ? jacket() : mat]);
+    if (art === 'ap') {
+      // black-painted tip: the nose from 80% on, a hair proud of the jacket
+      const tp = smoothProfile(shape).filter(p => p[1] >= 0.78).map(p => new THREE.Vector2(p[0] * 1.012, p[1]));
+      tp.unshift(new THREE.Vector2(0, 0.78));
+      const tg = new THREE.LatheGeometry(tp, 56); tg.rotateZ(-Math.PI / 2); tg.translate(-1, 0, 0); tg.computeVertexNormals(); tg.userData.shared = true;
+      const tipMat = new THREE.MeshStandardMaterial({ color: '#1d1d1f', metalness: 0.4, roughness: 0.5 }); tipMat.userData.shared = true;
+      out.push([tg, tipMat]);
+    } else if (art === 'shell') {
+      const tipMat = new THREE.MeshStandardMaterial({ color: '#c9823f', metalness: 0.6, roughness: 0.45 }); tipMat.userData.shared = true;
+      const band = new THREE.CylinderGeometry(0.505, 0.505, 0.07, 56); band.rotateZ(-Math.PI / 2); band.translate(-0.72, 0, 0); band.userData.shared = true;
       out.push([band, tipMat]);
     }
     const f = FINS[art];
@@ -243,9 +309,9 @@ function projParts(art) {
       }
     }
   } else if (art === 'brick') { const g = new THREE.BoxGeometry(1, 1, 1.5); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
-  else if (art === 'puck') { const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 24); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
+  else if (art === 'puck') { const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 40); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
   else if (art === 'rock') { const g = new THREE.DodecahedronGeometry(0.5, 0); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
-  else { const g = new THREE.SphereGeometry(0.5, 18, 12); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
+  else { const g = new THREE.SphereGeometry(0.5, 40, 24); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
   return (projGeoCache[art] = out);
 }
 function makeProjMesh(art) {
@@ -262,7 +328,8 @@ export function createView(canvas) {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, coarse ? 1.5 : 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+  let dtAvg = 1 / 60, shadowTick = 0;
   renderer.localClippingEnabled = true;
 
   const scene = new THREE.Scene();
@@ -294,8 +361,17 @@ export function createView(canvas) {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), floorMat); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
   let stars = null;
 
-  const tgroup = new THREE.Group(), dgroup = new THREE.Group(), pgroup = new THREE.Group(), fgroup = new THREE.Group();
-  scene.add(tgroup, dgroup, pgroup, fgroup);
+  const tgroup = new THREE.Group(), dgroup = new THREE.Group(), pgroup = new THREE.Group(), fgroup = new THREE.Group(), xgroup = new THREE.Group();
+  scene.add(tgroup, dgroup, pgroup, fgroup, xgroup);
+  // the diorama around the target (diorama.js): its materials (clipped by the cutaway too), the section faces of the
+  // pieces that cross the cut outside the slice's own section, the camera it asks for
+  // bullet cam: the camera rides a few lengths from the round (main.js poses it each frame), with the near plane and
+  // the orbit limits brought in to millimetres while it is on
+  let bcamOn = false, bcamL = 0.01, motes = null, prevG = null, prevArt = null;
+  let xmats = [], xcaps = [], dressView = null, dressOn = true, dressed = false, groundY = null, groundCol = null;
+  // where loose things come to rest: the diorama's ground when it has one (not in the cutaway: its front half is gone)
+  const gy = () => groundY != null && !cutOn ? groundY : floorY;
+  const IDENT = new THREE.Matrix4();
 
   // cut plane: keeps z <= cutZ
   const cutPlane = new THREE.Plane(new V3(0, 0, -1), 0);
@@ -390,12 +466,135 @@ export function createView(canvas) {
   }
 
   // ---------------------------------------------------------------- target
+  // the kit a diorama builds with (see diorama.js). Pieces that continue a part share its damage uniforms: ext() for the
+  // rest of the structure (it stays put when the slice falls; holes are matched in world space), on() for pieces of the
+  // slice itself (children of its mesh: they move, burn, vanish with it). deco()/add() are scenery with no damage.
+  function dressKit(t) {
+    const reg = m => { m.userData.dress = true; xmats.push(m); return m; };
+    const twin = (M, L, rig) => {
+      const m = reg(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: '#ffffff' }));
+      applyLook(m, L);
+      if (M && M.U) addDamage(m, rig ? M.U : Object.assign({}, M.U, { uRigI: { value: IDENT } }));
+      m.userData.uk = (rig ? 'r' : 's') + meshes.indexOf(M);
+      return m;
+    };
+    const plain = (L, o = {}) => { const m = applyLook(reg(new THREE.MeshStandardMaterial({ side: o.double ? THREE.DoubleSide : THREE.FrontSide, color: '#ffffff' })), L); m.userData.uk = 'p'; return m; };
+    const put = (geo, mat, o = {}) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = o.shadow !== false; m.receiveShadow = true;
+      return m;
+    };
+    const lit = L => L && L.emissive;
+    const kit = {
+      THREE, S, depth, floorY, coarse, def: t.def, world: t.world,
+      part: label => meshes.filter(M => M.p.label === label),
+      // hide a part's own mesh (its decor children stay); noCap: the cutaway does not draw it flat either (open shelving,
+      // stacked bars: their 3D pieces are clipped and show their own cut)
+      hide: (M, noCap) => { if (!M) return; M.mesh.geometry.setDrawRange(0, 0); if (noCap) M.p.dressSkip = true; },
+      // give a slice part the same look as the diorama pieces that continue it (UVs in metres, as theirs)
+      styleOf: (M, L) => { if (!M) return; worldUV(M.mesh.geometry); applyLook(M.mat, L); M.col0 = '#' + M.mat.color.getHexString(); },
+      ext(M, geo, L, o = {}) {
+        if (!M) return null;
+        const mat = Array.isArray(L) ? L.map(x => twin(M, x, false)) : twin(M, L, false);
+        const m = put(geo, mat, o); xgroup.add(m);
+        if (o.cap) { geo.computeBoundingBox(); const bb = geo.boundingBox; kit.cap(o.cap, o.capLook || (Array.isArray(L) ? L[0] : L), bb.min.z, bb.max.z, o.prio || 0); }
+        return m;
+      },
+      on(M, geo, L, o = {}) {
+        if (!M) return null;
+        if (o.ext) return kit.ext(M, geo, L, o);
+        const mat = L ? twin(M, L, true) : M.mat;
+        const m = put(geo, mat, o); m.userData.part = M.p; M.mesh.add(m);
+        return m;
+      },
+      deco(geo, L, o = {}) {
+        if (o.uvBox) {
+          const [u0, v0, u1, v1] = o.uvBox, p = geo.attributes.position, uv = geo.attributes.uv;
+          for (let i = 0; i < p.count; i++) uv.setXY(i, ((o.axis === 'z' ? p.getX(i) : p.getZ(i)) - u0) / (u1 - u0), (p.getY(i) - v0) / (v1 - v0));
+          uv.needsUpdate = true;
+        }
+        const mat = plain(L || { color: '#ffffff', rough: 0.4, metal: 0 }, o);
+        if (o.map) { mat.map = o.map; mat.needsUpdate = true; }
+        const m = put(geo, mat, o); xgroup.add(m);
+        return m;
+      },
+      add(geo, L) { const m = put(geo, plain(L), { shadow: !lit(L) }); xgroup.add(m); return m; },
+      sign(key, text, bg, fg, x, y, z, w, h, facing, o = {}) {
+        const tx = DT.sign(key, text, bg, fg, o.w || 256, o.h || 96, o.font);
+        const g = new THREE.PlaneGeometry(w, h);
+        if (facing === 'x-') g.rotateY(-Math.PI / 2); else if (facing === 'x+') g.rotateY(Math.PI / 2); else if (facing === 'z-') g.rotateY(Math.PI);
+        g.translate(x, y, z);
+        const L = { map: tx, rep: [1, 1], color: '#ffffff', rough: 0.5, metal: 0 };
+        const m = o.ext && o.part ? kit.ext(o.part, g, L) : kit.deco(g, L);
+        m.castShadow = false;
+        if (o.emissive) { const mt = m.material; mt.emissive = new THREE.Color('#ffffff'); mt.emissiveMap = mt.map; mt.emissiveIntensity = 1.4; mt.needsUpdate = true; }
+        return m;
+      },
+      // a section face for a piece that crosses the cut outside the slice's own section (the slice's is drawn by cap)
+      cap(poly, L, z0, z1, prio = 0) {
+        const g = new THREE.ShapeGeometry(new THREE.Shape(poly.map(q => new THREE.Vector2(q[0], q[1]))));
+        const mat = applyLook(new THREE.MeshStandardMaterial({ color: '#ffffff', side: THREE.DoubleSide }), L);
+        mat.color.multiplyScalar(0.82);
+        const m = new THREE.Mesh(g, mat); m.visible = false; m.renderOrder = 1; xgroup.add(m);
+        xcaps.push({ mesh: m, z0, z1, prio });
+        return m;
+      },
+      light(color, intensity, dist, x, y, z) { const l = new THREE.PointLight(color, intensity, dist, 2); l.position.set(x, y, z); xgroup.add(l); return l; },
+      batcher,
+      view(v) { dressView = v; },
+      ground(y, col) { groundY = y; groundCol = new THREE.Color(col || '#6b7f4a'); },
+    };
+    return kit;
+  }
+  // once a diorama is built, pieces with the same parent, part, look and settings become one mesh: every twin would
+  // otherwise re-upload its part's damage arrays each frame, and that per-object cost is most of a diorama's CPU time
+  function compactDress() {
+    const capSet = new Set(xcaps.map(c => c.mesh));
+    const f4 = v => (+v).toFixed(4);
+    const tex = x => x ? (x.source ? x.source.uuid : x.uuid) + '@' + [x.repeat.x, x.repeat.y, x.offset.x, x.offset.y, x.rotation].map(f4).join(',') : '';
+    const sig = (o, m) => [o.renderOrder, o.castShadow, o.receiveShadow, o.frustumCulled, o.visible, Object.keys(o.geometry.attributes).sort().join(','),
+      m.type, m.userData.uk || 'own' + m.uuid, tex(m.map), tex(m.emissiveMap), tex(m.normalMap), tex(m.roughnessMap), m.color ? m.color.getHexString() : '',
+      f4(m.roughness), f4(m.metalness), m.emissive ? m.emissive.getHexString() : '', f4(m.emissiveIntensity || 0), m.side, m.transparent, f4(m.opacity),
+      f4(m.alphaTest), m.depthWrite, m.depthTest, m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits, m.flatShading, m.vertexColors].join('|');
+    const parents = [xgroup].concat(meshes.map(M => M.mesh));
+    const uses = new Map(), cands = [];
+    for (const par of parents) for (const o of par.children) {
+      if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || capSet.has(o)) continue;
+      if (par !== xgroup && !o.userData.part) continue;
+      uses.set(o.geometry, (uses.get(o.geometry) || 0) + 1); cands.push([par, o]);
+    }
+    const groups = new Map();
+    for (const [par, o] of cands) {
+      const k = par.uuid + '#' + sig(o, o.material);
+      let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(o);
+    }
+    const kept = new Set();
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map(o => {
+        o.updateMatrix();
+        const ident = o.matrix.equals(IDENT);
+        if (ident && uses.get(o.geometry) === 1) return o.geometry;
+        const g = o.geometry.clone(); if (!ident) g.applyMatrix4(o.matrix); return g;
+      });
+      const first = list[0];
+      first.geometry = mergeGeos(geos);
+      first.position.set(0, 0, 0); first.rotation.set(0, 0, 0); first.scale.set(1, 1, 1); first.updateMatrix();
+      kept.add(first.material);
+      for (const o of list.slice(1)) {
+        o.parent.remove(o);
+        const m = o.material;
+        if (!kept.has(m) && m.userData.dress) { if (m.map) m.map.dispose(); m.dispose(); xmats = xmats.filter(x => x !== m); }
+      }
+    }
+  }
   function setTarget(t) {
     T = t; cutApplied = null;
-    clearGroup(tgroup); clearGroup(dgroup); clearPaths(); clearFx(); clearProj(); clearRubble();
+    clearGroup(tgroup); clearGroup(dgroup); clearGroup(xgroup); xmats = []; xcaps = []; dressView = null; dressed = false; groundY = null; groundCol = null; setMotes(null); preview(null); dcapWin = null; dcap.visible = false; lastVis = null; clearPaths(); clearFx(); clearProj(); clearRubble();
     tubes.clear(); petalMeshes.clear(); meshes = []; rigs = new Map(); people = new Map(); if (tagBox) tagBox.textContent = ''; heatBorn.clear(); solid = null; GROW = new Map(); growing.clear(); lastProg = null;
     const w = t.world, V = w.view, vw = V[2] - V[0], vh = V[3] - V[1];
-    S = Math.hypot(vw, vh); center.set((V[0] + V[2]) / 2, (V[1] + V[3]) / 2, 0);
+    for (const p of w.parts) delete p.dressSkip;
+    S = Math.hypot(vw, vh); DETAIL.value = Math.min(1, S * 0.08); center.set((V[0] + V[2]) / 2, (V[1] + V[3]) / 2, 0);
     depth = t.depth; floorY = t.floorY;
     for (const p of w.parts) {
       if (p.m.gas) continue;
@@ -434,6 +633,10 @@ export function createView(canvas) {
     for (const rig of rigs.values()) initRig(rig);
     buildPeople();
     buildSolid();
+    if (dressOn && t.src !== 'bench' && !t.edited && t.def && DIORAMAS[t.def.id]) {
+      try { DIORAMAS[t.def.id](dressKit(t)); compactDress(); dressed = true; }
+      catch (e) { console.warn('diorama failed', e); clearGroup(xgroup); xmats = []; xcaps = []; dressView = null; for (const M of meshes) if (M.mesh.geometry.drawRange.count === 0) M.mesh.geometry.setDrawRange(0, Infinity); }
+    }
     // goal zone
     if (t.src !== 'bench' && w.goal) {
       const g = w.goal, gd = depth * 0.55;
@@ -473,7 +676,7 @@ export function createView(canvas) {
     const sc2 = key.shadow.camera; sc2.left = -1.3 * S; sc2.right = 1.3 * S; sc2.top = 1.3 * S; sc2.bottom = -1.3 * S; sc2.near = 0.01 * S; sc2.far = 5 * S; sc2.updateProjectionMatrix();
     rim.position.set(center.x + 1.3 * S, center.y + 0.6 * S, -1.1 * S); rim.target.position.copy(center);
     hemi.intensity = space ? 0.12 : 0.5;
-    controls.minDistance = S * 0.015; controls.maxDistance = S * 8;
+    controls.minDistance = bcamOn ? bcamL * 1.2 : S * 0.015; controls.maxDistance = S * 8;
     camera.near = Math.max(0.0005, S * 0.0015); camera.far = S * 120; camera.updateProjectionMatrix();
     sizeCap();
     setCut(cutOn, cutZ);
@@ -494,17 +697,44 @@ export function createView(canvas) {
     capMat.map = capTex; capMat.needsUpdate = true;
     cap.scale.set(vw, vh, 1); cap.position.set((V[0] + V[2]) / 2, (V[1] + V[3]) / 2, cutZ + S * 1e-4);
   }
+  const capSkip = p => p.gone || p.dressSkip || (p.raw && p.raw.who) || (p.content && Math.abs(cutZ - p.zc) > p.zw / 2);
+  let lastVis = null;
   function drawCap(vis) {
+    lastVis = vis;
     if (!T || !cutOn) return;
     capG.setTransform(1, 0, 0, 1, 0, 0); capG.clearRect(0, 0, capCv.width, capCv.height);
-    SA.drawWorld(capG, capTF, T.world, vis, { w: capCv.width, h: capCv.height, noGhost: true, skip: p => p.gone || (p.raw && p.raw.who) || (p.content && Math.abs(cutZ - p.zc) > p.zw / 2) });
+    SA.drawWorld(capG, capTF, T.world, vis, { w: capCv.width, h: capCv.height, noGhost: true, skip: capSkip });
     capTex.needsUpdate = true;
+    drawDetail();
+  }
+  // bullet cam: a sharp copy of the section face around the hit (under a millimetre a pixel), just in front of the big one
+  const dcapCv = document.createElement('canvas'), dcapG = dcapCv.getContext('2d');
+  dcapCv.width = dcapCv.height = coarse ? 768 : 1280;
+  const dcapTex = new THREE.CanvasTexture(dcapCv); dcapTex.colorSpace = THREE.SRGBColorSpace; dcapTex.anisotropy = 8;
+  const dcapMat = new THREE.MeshStandardMaterial({ map: dcapTex, transparent: true, alphaTest: 0.03, roughness: 0.72, metalness: 0.04, side: THREE.DoubleSide });
+  const dcap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), dcapMat); dcap.renderOrder = 2; dcap.visible = false; scene.add(dcap);
+  let dcapWin = null, dcapTF = null;
+  function capDetail(w) {
+    dcapWin = w && T && isFinite(w.s) && w.s > 0 ? w : null;
+    if (!dcapWin) { dcap.visible = false; return; }
+    const k = dcapCv.width / w.s; dcapTF = { s: k, ox: -(w.cx - w.s / 2) * k, oy: (w.cy + w.s / 2) * k };
+    dcap.scale.set(w.s, w.s, 1); dcap.position.set(w.cx, w.cy, cutZ + S * 1.25e-4);
+    drawDetail();
+  }
+  function drawDetail() {
+    if (!dcapWin || !T || !cutOn || !lastVis) { dcap.visible = false; return; }
+    dcap.visible = true; dcap.position.z = cutZ + S * 1.25e-4;
+    dcapG.setTransform(1, 0, 0, 1, 0, 0); dcapG.clearRect(0, 0, dcapCv.width, dcapCv.height);
+    SA.drawWorld(dcapG, dcapTF, T.world, lastVis, { w: dcapCv.width, h: dcapCv.height, noGhost: true, skip: capSkip });
+    dcapTex.needsUpdate = true;
   }
   let cutApplied = null;
   function setCut(on, z) {
     cutOn = !!on; cutZ = z || 0;
     cutPlane.constant = cutZ;
     cap.visible = cutOn; cap.position.z = cutZ + S * 1e-4;
+    if (!cutOn) dcap.visible = false; else if (dcapWin) { dcap.visible = true; dcap.position.z = cutZ + S * 1.25e-4; }
+    for (const c of xcaps) { c.mesh.visible = cutOn && cutZ > c.z0 && cutZ < c.z1; c.mesh.position.z = cutZ - S * (0.4 - 0.1 * c.prio) * 1e-4; }
     if (cutApplied === cutOn) return; // only the plane moved: no material changes needed
     cutApplied = cutOn;
     const planes = cutOn ? [cutPlane] : [];
@@ -513,6 +743,7 @@ export function createView(canvas) {
       if (M.tubeMat) { M.tubeMat.clippingPlanes = M.planes.concat(planes); M.tubeMat.needsUpdate = true; M.endMat.clippingPlanes = M.tubeMat.clippingPlanes; M.endMat.needsUpdate = true; }
       if (M.petalMat) { M.petalMat.clippingPlanes = planes; M.petalMat.needsUpdate = true; }
     }
+    for (const m of xmats) { m.clippingPlanes = planes; m.needsUpdate = true; }
     for (const c of tgroup.children) if (c.userData.goal) { c.material.clippingPlanes = planes; c.material.needsUpdate = true; c.children[0].material.clippingPlanes = planes; c.children[0].material.needsUpdate = true; }
     warm();
   }
@@ -725,6 +956,7 @@ export function createView(canvas) {
   function setAim(a) {
     aimLine.visible = aimRing.visible = !!a;
     if (!a) return;
+    if (a.noLine) aimLine.visible = aimRing.visible = false;
     const pts = [new V3(a.sx, a.sy, a.z), new V3(a.ex, a.ey, a.z)];
     aimLine.geometry.dispose(); aimLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
     aimMat.dashSize = S * 0.012; aimMat.gapSize = S * 0.009; aimLine.computeLineDistances();
@@ -738,7 +970,7 @@ export function createView(canvas) {
   const projPool = new Map(); let projUsed = new Set();
   const jetMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.85, 0.35) });
   const jetGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 10); jetGeo.rotateZ(-Math.PI / 2); jetGeo.translate(-0.5, 0, 0); jetGeo.userData.shared = true;
-  function clearProj() { for (const g of projPool.values()) { pgroup.remove(g); if (g.userData.sheath) { pgroup.remove(g.userData.sheath); g.userData.sheath.material.dispose(); } } projPool.clear(); }
+  function clearProj() { for (const g of projPool.values()) { pgroup.remove(g); if (g.userData.sheath) { pgroup.remove(g.userData.sheath); g.userData.sheath.material.dispose(); } if (g.userData.cone) { pgroup.remove(g.userData.cone); g.userData.cone.material.dispose(); } } projPool.clear(); }
   function beginProj() { projUsed = new Set(); }
   // o: {key, art, x, y, z, ang, L, D, tumbled, jet:{x,y,z}}
   function proj(o) {
@@ -758,8 +990,11 @@ export function createView(canvas) {
       return;
     }
     const k = Math.max(1, camD * (o.minVis || 0.02) / Math.max(o.L, o.D));
-    g.rotation.set(0, 0, o.ang + (o.tumbled ? Math.PI / 2 : 0));
+    // spin about its own axis first (rifling), then point it
+    g.rotation.order = 'ZYX';
+    g.rotation.set(o.spin || 0, 0, o.ang + (o.tumbled ? Math.PI / 2 : 0));
     g.scale.set(o.L * k, o.D * k, o.D * k);
+    machCone(g, o, k);
     let sh = g.userData.sheath;
     const gl = o.glow || 0;
     if (gl > 0 && !sh) {
@@ -789,7 +1024,26 @@ export function createView(canvas) {
     glowT = new THREE.CanvasTexture(c); return glowT;
   }
   function trail(x0, y0, z0, x1, y1, z1, v, D, few) { if (fxLive) FX.trail(x0, y0, z0, x1, y1, z1, v, D, few); }
-  function endProj() { for (const [k, g] of projPool) if (!projUsed.has(k)) { g.visible = false; if (g.userData.sheath) g.userData.sheath.visible = false; } }
+  function endProj() { for (const [k, g] of projPool) if (!projUsed.has(k)) { g.visible = false; if (g.userData.sheath) g.userData.sheath.visible = false; if (g.userData.cone) g.userData.cone.visible = false; } }
+  // the shock wave a supersonic round drags through the air, seen close up: a glassy cone from the nose, half-angle
+  // asin(1/M), rippling and fading back over a dozen lengths (drawn only for the round the bullet cam rides with)
+  const coneGeo = new THREE.ConeGeometry(1, 1, 64, 1, true); coneGeo.translate(0, -0.5, 0); coneGeo.rotateZ(-Math.PI / 2); coneGeo.userData.shared = true;
+  const CONE_V = 'varying float vA; varying vec3 vN; varying vec3 vV;\nvoid main(){ vA = -position.x; vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = -mv.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * mv; }';
+  const CONE_F = 'uniform float uT; uniform float uOp; varying float vA; varying vec3 vN; varying vec3 vV;\nvoid main(){ float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); float rip = 0.7 + 0.3 * sin(vA * 70.0 - uT * 9.0); float a = uOp * (0.06 + 0.94 * pow(f, 4.0)) * (1.0 - smoothstep(0.15, 1.0, vA)) * smoothstep(0.0, 0.015, vA) * rip; gl_FragColor = vec4(0.9, 0.95, 1.0, a); }';
+  let coneT = 0;
+  function machCone(g, o, k) {
+    const M = o.mach || 0;
+    let c = g.userData.cone;
+    if (!(o.hero && M > 1.02)) { if (c) c.visible = false; return; }
+    if (!c) {
+      c = new THREE.Mesh(coneGeo, new THREE.ShaderMaterial({ vertexShader: CONE_V, fragmentShader: CONE_F, uniforms: { uT: { value: 0 }, uOp: { value: 0.5 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      c.renderOrder = 6; c.frustumCulled = false; g.userData.cone = c; pgroup.add(c);
+    }
+    const len = Math.max(o.L, o.D) * k * 14, half = Math.asin(Math.min(1, 1 / M));
+    c.visible = g.visible; c.position.copy(g.position); c.rotation.set(0, 0, o.ang);
+    c.scale.set(len, len * Math.tan(half), len * Math.tan(half));
+    c.material.uniforms.uT.value = coneT; c.material.uniforms.uOp.value = clamp(0.16 + (M - 1) * 0.08, 0.16, 0.32);
+  }
 
   // flight paths (main round, pellets, jet): kept until the next shot
   let paths = [];
@@ -852,10 +1106,10 @@ export function createView(canvas) {
   const smOf = () => clamp(Math.sqrt(S / 30), 0.12, 1);
   let wide = null, fogBase = null, floorTile = 1; // blast camera (see wideCam)
   const env = {
-    get S() { return S; }, get sm() { return smOf(); }, get floorY() { return floorY; }, get floorOn() { return floor.visible; },
+    get S() { return S; }, get sm() { return smOf(); }, get floorY() { return gy(); }, get floorOn() { return floor.visible; },
     get cx() { return center.x; }, get vac() { return !!(T && (T.vacuum || T.scene === 'space')); }, get water() { return !!(T && T.world.medium && T.world.medium.id === 'water'); },
     reduce: reduceM, wind: 0.15, farR: 0, manual: false, F: 1,
-    get floorColor() { return floorMat.color; },
+    get floorColor() { return groundCol && groundY != null && !cutOn ? groundCol : floorMat.color; },
     solidAt: (x, y, z) => solidAt(x, y, z),
   };
   const FX = makeFx({ scene, fgroup, camera, flash, env });
@@ -1335,7 +1589,7 @@ export function createView(canvas) {
       let pen = 0, hit = false;
       for (const s of rig.samples) {
         sV.copy(s.v).applyMatrix4(rig.M);
-        if (floor.visible && sV.y < floorY) pen = Math.max(pen, floorY - sV.y);
+        if (floor.visible && sV.y < gy()) pen = Math.max(pen, gy() - sV.y);
         else if (solidAt(sV.x, sV.y, sV.z)) { if (!s.skip) hit = true; }
         else s.skip = false;
       }
@@ -1349,7 +1603,7 @@ export function createView(canvas) {
         // a heavy piece coming down hard throws up the ground it lands on
         if (rig.vel.y < -4 && rig.size > S * 0.08) {
           const imp = -rig.vel.y / sm;
-          FX.dust(rig.center.x, floorY, rig.center.z, '#' + env.floorColor.getHexString(), clamp(rig.size * (0.5 + imp / 60), S * 0.05, S * 0.8), Math.round(clamp(6 + imp / 4, 6, 18)), { a: 0.55 });
+          FX.dust(rig.center.x, gy(), rig.center.z, '#' + env.floorColor.getHexString(), clamp(rig.size * (0.5 + imp / 60), S * 0.05, S * 0.8), Math.round(clamp(6 + imp / 4, 6, 18)), { a: 0.55 });
           shake(clamp(imp / 40, 0.15, 0.9) * clamp(rig.size / S * 2, 0.3, 1));
         }
         if (rig.vel.y < 0) rig.vel.y = -rig.vel.y * 0.22;
@@ -1392,6 +1646,7 @@ export function createView(canvas) {
       case 'top': return { pos: new V3(center.x - 0.05 * S, V[3] + 0.95 * S, a.z + 0.12 * S), tgt: center.clone().setZ(a.z) };
       case 'side': return { pos: new V3(center.x - 0.06 * S, center.y + 0.12 * S, 1.15 * S), tgt: center.clone() };
       default:
+        if (dressView && !bench) return { pos: new V3(...dressView.pos), tgt: new V3(...dressView.tgt) };
         return bench
           ? { pos: new V3(center.x - 0.62 * S, center.y + 0.3 * S, 0.8 * S), tgt: center.clone() }
           : { pos: new V3(center.x - 0.3 * S, center.y + 0.2 * S, 1.05 * S), tgt: center.clone() };
@@ -1404,7 +1659,7 @@ export function createView(canvas) {
   }
   // follow a moving point during playback, keeping the user's viewing angle
   function follow(x, y, z, dist, dt) {
-    if (userTook || wide) return;
+    if (userTook || wide || bcamOn) return;
     tween = null;
     const k = 1 - Math.exp(-dt * 5);
     const off = camera.position.clone().sub(controls.target);
@@ -1438,13 +1693,57 @@ export function createView(canvas) {
     const B = wide.B, Rv = clamp(isFinite(B.Rv) ? B.Rv : 2e5, S * 0.02, 2e5);
     const want = Math.max(wide.d0, Rv * 4.2), k = 1 - Math.exp(-dt * 6);
     const by = clamp(isFinite(B.y) ? B.y : B.y0, B.y0, B.y0 + Rv * 2); // a rising fireball, but not off into space after it
-    const tgt = tmpW.set(B.x, (floor.visible ? Math.max(by, floorY) : by) + Rv * 0.9, B.z);
+    const tgt = tmpW.set(B.x, (floor.visible ? Math.max(by, gy()) : by) + Rv * 0.9, B.z);
     const moving = want > wide.dist * 1.001 || controls.target.distanceTo(tgt) > S * 1e-3;
     if (want > wide.dist) wide.dist += (want - wide.dist) * k;
     controls.target.lerp(tgt, 1 - Math.exp(-dt * 5));
     camera.position.copy(controls.target).addScaledVector(wide.off, wide.dist);
     wideFit(wide.dist);
     return moving;
+  }
+  function bulletCam(on, L) {
+    bcamOn = !!on; bcamL = L || bcamL;
+    if (!T) return;
+    controls.minDistance = bcamOn ? bcamL * 1.2 : S * 0.015;
+    if (!bcamOn) { camera.far = S * 120; camera.updateProjectionMatrix(); setMotes(null); preview(null); capDetail(null); }
+  }
+  // pose the camera: 'tween' eases there (idle), otherwise it is set outright unless the user has grabbed the view
+  function bcamPose(p, t, how) {
+    if (how === 'tween') {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { camera.position.set(p[0], p[1], p[2]); controls.target.set(t[0], t[1], t[2]); tween = null; controls.update(); return; }
+      tween = { t: 0, dur: 0.8, p0: camera.position.clone(), t0: controls.target.clone(), p1: new V3(p[0], p[1], p[2]), t1: new V3(t[0], t[1], t[2]) };
+      return;
+    }
+    if (userTook) return;
+    tween = null; camera.position.set(p[0], p[1], p[2]); controls.target.set(t[0], t[1], t[2]);
+  }
+  // the round sitting at the start of the bullet cam, before the shot
+  function preview(o) {
+    if (!o) { if (prevG) { prevG.visible = false; if (prevG.userData.cone) prevG.userData.cone.visible = false; } return; }
+    if (!prevG || prevArt !== o.art || prevG.parent !== pgroup) {
+      if (prevG) { pgroup.remove(prevG); if (prevG.userData.cone) { pgroup.remove(prevG.userData.cone); prevG.userData.cone.material.dispose(); } }
+      prevG = makeProjMesh(o.art); prevArt = o.art; pgroup.add(prevG);
+    }
+    prevG.visible = true; prevG.position.set(o.x, o.y, o.z);
+    prevG.rotation.order = 'ZYX'; prevG.rotation.set(o.spin || 0, 0, o.ang);
+    prevG.scale.set(o.L, o.D, o.D);
+    machCone(prevG, o, 1);
+  }
+  // dust hanging in the air along the shot line: from a few centimetres it is what shows the round is moving
+  let moteTex = null;
+  function setMotes(a) {
+    if (motes) { scene.remove(motes); motes.geometry.dispose(); motes.material.dispose(); motes = null; }
+    if (!a) return;
+    if (!moteTex) moteTex = canvasTex(32, 32, (g) => { const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); });
+    const R = Phys.rng('motes'), n = 520, pos = new Float32Array(n * 3);
+    const dx = a.x1 - a.x0, dy = a.y1 - a.y0, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len, rad = a.L * 14;
+    for (let i = 0; i < n; i++) {
+      const u = -0.1 + R() * 1.2, r = rad * Math.sqrt(R()), th = R() * 6.2832, nx = Math.cos(th) * r, nz = Math.sin(th) * r;
+      pos[i * 3] = a.x0 + dx * u - uy * nx; pos[i * 3 + 1] = a.y0 + dy * u + ux * nx; pos[i * 3 + 2] = a.z + nz;
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    motes = new THREE.Points(g, new THREE.PointsMaterial({ map: moteTex, size: a.L * 0.09, color: '#d8dde4', transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true }));
+    motes.frustumCulled = false; scene.add(motes);
   }
   function resetFollow() {
     userTook = false; wide = null;
@@ -1462,8 +1761,9 @@ export function createView(canvas) {
     ray.setFromCamera(ndc, camera);
     const objs = meshes.filter(M => M.mesh.visible && (!M.rig || (!M.rig.hidden && !M.rig.moved)) && !M.p.ghost && !M.p.gone).map(M => M.mesh);
     if (cutOn) objs.push(cap);
-    const hits = ray.intersectObjects(objs, false);
+    const hits = ray.intersectObjects(objs, true);
     for (const h of hits) {
+      if (h.object !== cap && !h.object.userData.part) continue;
       if (h.object === cap) return { x: h.point.x, y: h.point.y, z: cutZ, part: null, cap: true };
       if (cutOn && h.point.z > cutZ + S * 1e-4) continue;
       return { x: h.point.x, y: h.point.y, z: h.point.z, part: h.object.userData.part };
@@ -1485,10 +1785,11 @@ export function createView(canvas) {
     env.manual = !tc.auto; env.F = Math.max(tc.F || 1, 1);
     const dV = tc.auto ? dS : dS / env.F / smOf();
     let busy = false;
-    if (wide && !wide.p2 && !userTook && (wide.B.dead || wide.B.cool >= 0.65)) {
+    coneT += dt;
+    if (wide && !wide.p2 && !userTook && !bcamOn && (wide.B.dead || wide.B.cool >= 0.65)) {
       wide.p2 = true;
-      const gy = floor.visible ? floorY : wide.e.y;
-      const tgt = new V3((wide.e.x + center.x) / 2, gy + Math.min(wide.rf * 0.25, S * 0.6), (wide.e.z + 0) / 2);
+      const gY = floor.visible ? gy() : wide.e.y;
+      const tgt = new V3((wide.e.x + center.x) / 2, gY + Math.min(wide.rf * 0.25, S * 0.6), (wide.e.z + 0) / 2);
       const off = camera.position.clone().sub(controls.target); off.y = 0; off.normalize(); off.y = 0.45; off.normalize();
       const d = clamp(wide.rf * 1.4, S * 1.1, Math.min(wide.dist, S * 3.2));
       tween = { t: 0, dur: 2.2, p0: camera.position.clone(), t0: controls.target.clone(), p1: tgt.clone().addScaledVector(off, d), t1: tgt };
@@ -1499,14 +1800,22 @@ export function createView(canvas) {
       if (f >= 1) tween = null;
       busy = true;
     }
-    if (wide && !wide.p2 && !userTook && wideStep(dt)) busy = true;
+    if (wide && !wide.p2 && !userTook && !bcamOn && wideStep(dt)) busy = true;
     if (stepFx(dV, dS) && !tc.paused) busy = true;
     if (growing.size && lastProg) updateDamage(lastProg);
     if (controls.update()) busy = true;
     // keep depth precision with the camera far out (a blast cam kilometres away would z-fight the floor)
-    if (T) { const nn = Math.max(0.0005, S * 0.0015, camera.position.distanceTo(controls.target) * 0.0025); if (Math.abs(nn - camera.near) > camera.near * 0.08) { camera.near = nn; camera.updateProjectionMatrix(); } }
+    if (T) {
+      const cd = camera.position.distanceTo(controls.target);
+      const nn = bcamOn ? Math.max(1e-5, Math.min(cd * 0.02, S * 0.0015)) : Math.max(0.0005, S * 0.0015, cd * 0.0025);
+      const ff = bcamOn ? S * 30 : Math.max(S * 120, camera.far);
+      if (Math.abs(nn - camera.near) > camera.near * 0.08 || ff !== camera.far) { camera.near = nn; camera.far = ff; camera.updateProjectionMatrix(); }
+    }
     if (shakeAmt > 0) { shakeOff.set(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(S * 0.012 * shakeAmt * shakeAmt); camera.position.add(shakeOff); }
     updateTags();
+    // a device that is falling behind (frames over ~14 ms) redraws the shadow map every other frame
+    dtAvg += (dt - dtAvg) * 0.1; shadowTick++;
+    renderer.shadowMap.needsUpdate = !busy || dtAvg < 0.014 || (shadowTick & 1) === 0;
     renderer.render(scene, camera);
     if (warmG) { scene.remove(warmG); warmG = null; }
     if (shakeAmt > 0) camera.position.sub(shakeOff);
@@ -1514,10 +1823,12 @@ export function createView(canvas) {
   }
 
   return {
-    renderer, camera, controls, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
+    renderer, camera, controls, scene, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
     setPaths, pathTo, clearPaths, setFrags, burst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, resize, frame,
     camInfo: () => ({ pos: camera.position.toArray().map(v => +v.toFixed(2)), tgt: controls.target.toArray().map(v => +v.toFixed(2)), wide: wide ? +wide.dist.toFixed(1) : 0, S: +S.toFixed(2), fog: scene.fog ? [+scene.fog.near.toFixed(1), +scene.fog.far.toFixed(1)] : null, live: fxLive, took: userTook }),
     blasts: () => FX.blasts(), wound, hurt, peopleStart, peopleReset, peopleInfo, trail, explode, ejecta, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
+    bulletCam, bcamPose, preview, setMotes, capDetail, get bcamOn() { return bcamOn; },
+    setDress(on) { dressOn = !!on; }, get dressed() { return dressed; }, hasDress: id => !!DIORAMAS[id],
     get S() { return S; }, get sm() { return smOf(); }, get cutOn() { return cutOn; }, get cutZ() { return cutZ; },
   };
 }

@@ -261,6 +261,8 @@ select { appearance: auto; background: #13161b; color: var(--ink); border: 1px s
   .layers { font-size: 11px; }
   .pl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .vsep { display: none; }
+  .viewbar { gap: 3px; }
+  .vb { padding: 5px 5px; font-size: 10.5px; }
 }
 @media (prefers-reduced-motion: reduce) { .pop, .card, .results, .sheet-card, .stage.hit::after { animation: none; } .btn, .stage-tip { transition: none; } }
 
