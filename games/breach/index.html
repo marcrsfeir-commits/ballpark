@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121418">
+<meta name="description" content="BREACH: a 3D armour sandbox. Stack plates or load a real target, pick a round, fire, and watch real penetration physics in slow motion.">
+<title>BREACH · BALLPARK</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M9 2 L13 1 V14 L9 15Z' fill='%238a96a3'/%3E%3Cpath d='M1 7 H7 L9 8 L7 9 H1 Z' fill='%23ff7a1a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"../../vendor/three/three.module.min.js","three/addons/":"../../vendor/three/addons/"}}</script>
+</head>
+<body data-bp-pos="bl">
+<div class="app" id="app">
+  <header class="bar">
+    <div class="brand"><b>BREACH</b><span id="modeTag">SANDBOX</span></div>
+    <div class="where" id="where"></div>
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button class="mode on" id="mSandbox" type="button" role="tab" aria-selected="true">Sandbox</button>
+      <button class="mode" id="mDaily" type="button" role="tab" aria-selected="false">Call it</button>
+    </div>
+    <button class="icon" id="help" type="button" aria-label="How it works">?</button>
+    <button class="icon" id="mute" type="button" aria-label="Mute sound"></button>
+  </header>
+
+  <main class="main">
+    <div class="stage" id="stage">
+      <canvas id="gl" aria-label="3D view of the target"></canvas>
+      <div class="hud" id="hud" aria-hidden="true"></div>
+      <div class="viewbar" role="toolbar" aria-label="Camera and view">
+        <button class="vb" type="button" data-view="default" aria-label="Three-quarter view">3/4</button>
+        <button class="vb" type="button" data-view="side" aria-label="Side view">Side</button>
+        <button class="vb" type="button" data-view="front" aria-label="View from the gun">Gun</button>
+        <button class="vb" type="button" data-view="back" aria-label="View from behind the target">Exit</button>
+        <button class="vb" type="button" data-view="top" aria-label="View from above">Top</button>
+        <span class="vsep" aria-hidden="true"></span>
+        <button class="vb tog" type="button" id="cutBtn" aria-pressed="false">Cutaway</button>
+        <button class="vb tog" type="button" id="slowBtn" aria-pressed="false">Slow-mo</button>
+      </div>
+      <div class="pop" id="pop" hidden aria-live="polite"></div>
+      <div class="stage-tip" id="stageTip">Drag to orbit, pinch or scroll to zoom. Tap the target to aim.</div>
+      <div class="glfail" id="glFail" hidden><b>3D is switched off</b><span>This browser could not start WebGL, so the range cannot be drawn. A recent Chrome, Edge, Firefox or Safari will work.</span></div>
+    </div>
+
+    <aside class="panel" id="panel">
+      <section class="controls" id="sandboxCtl">
+        <button class="pick" id="pickMap" type="button" aria-label="Choose target">
+          <canvas class="pick-art" id="mapThumb" width="128" height="80"></canvas>
+          <span class="pick-txt"><small id="mapCat">TARGET</small><b id="mapName">-</b></span>
+          <span class="chev" aria-hidden="true"></span>
+        </button>
+
+        <div class="bench" id="bench" hidden>
+          <div class="bench-head"><b>Plates</b><span class="count" id="benchSum"></span><button class="mini" id="addPlate" type="button">+ Plate</button></div>
+          <ol class="plates" id="plates"></ol>
+        </div>
+
+        <details class="inspect" id="inspect" hidden>
+          <summary>Edit parts <span id="inspSum"></span></summary>
+          <p class="hint">Add or take away material with + and -, swap what a layer is made of, or take it out. Edits repair the target.</p>
+          <ol class="parts" id="partsList"></ol>
+          <button class="mini" id="partsReset" type="button">Restore the original</button>
+        </details>
+
+        <button class="pick" id="pickAmmo" type="button" aria-label="Choose ammunition">
+          <canvas class="pick-art" id="ammoArt" width="128" height="80"></canvas>
+          <span class="pick-txt"><small id="ammoCat">ROUND</small><b id="ammoName">-</b><em id="ammoStats"></em></span>
+          <span class="chev" aria-hidden="true"></span>
+        </button>
+        <div class="row speed">
+          <span class="lab" id="speedLab">Speed <b id="speedTag"></b></span>
+          <div class="speed-ctl">
+            <input type="range" id="speedR" min="0" max="1000" value="500" aria-labelledby="speedLab">
+            <input type="text" id="speedIn" inputmode="decimal" autocomplete="off" spellcheck="false" aria-labelledby="speedLab" aria-describedby="speedHint">
+            <span class="unit" aria-hidden="true">m/s</span>
+            <button class="step wide" id="speedReset" type="button" aria-label="Back to the round's real speed">Real</button>
+          </div>
+          <div class="hint" id="speedHint"></div>
+        </div>
+        <div class="row">
+          <label class="lab" for="range">Range <b id="rangeVal">-</b></label>
+          <input type="range" id="range" min="0" max="1000" value="500" aria-describedby="rangeHint">
+          <div class="hint" id="rangeHint"></div>
+        </div>
+        <div class="row angle">
+          <span class="lab">Angle <b id="angVal">0</b></span>
+          <div class="steps">
+            <button class="step" id="angDn" type="button" aria-label="Aim lower">-</button>
+            <button class="step" id="angUp" type="button" aria-label="Aim higher">+</button>
+            <button class="step wide" id="aimReset" type="button">Default aim</button>
+          </div>
+        </div>
+        <div class="fire-row">
+          <button class="btn fire" id="fire" type="button">FIRE</button>
+          <button class="btn ghost" id="replay" type="button" disabled>Replay</button>
+          <button class="btn ghost" id="reset" type="button" disabled>Repair</button>
+        </div>
+        <p class="keys">Space fire / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / V camera / T target / A round</p>
+      </section>
+
+      <section class="controls" id="dailyCtl" hidden>
+        <div class="d-head"><span id="dRound">ROUND 1 / 5</span><span class="d-pips" id="dPips"></span></div>
+        <div class="d-match">
+          <canvas class="pick-art" id="dAmmoArt" width="128" height="80"></canvas>
+          <div><b id="dAmmo">-</b><small id="dAmmoStats"></small></div>
+        </div>
+        <p class="d-q" id="dQ">Does it get in?</p>
+        <div class="d-btns" id="dBtns">
+          <button class="btn" id="dIn" type="button">Gets in</button>
+          <button class="btn alt" id="dOut" type="button">Held</button>
+        </div>
+        <div class="d-out" id="dOutcome" hidden></div>
+        <button class="btn" id="dNext" type="button" hidden>Next</button>
+      </section>
+
+      <section class="results" id="results" hidden aria-live="polite">
+        <div class="r-verdict"><b id="rTitle">-</b><span id="rDetail"></span></div>
+        <p class="r-limit" id="rLimit"></p>
+        <div class="r-sub">Speed through the target</div>
+        <canvas id="graph" class="graph" width="600" height="220" aria-label="Speed versus distance graph"></canvas>
+        <table class="layers"><thead><tr><th>Layer</th><th>Path</th><th>Speed in / out</th><th>Took</th></tr></thead><tbody id="rLayers"></tbody></table>
+        <p class="fact" id="rLos"></p>
+        <div class="damage" id="rDamage" hidden></div>
+        <div class="recovered"><canvas id="recArt" width="240" height="70" aria-hidden="true"></canvas><p id="recTxt"></p></div>
+        <p class="fact" id="rFact"></p>
+        <p class="fact dim" id="rAmmoInfo"></p>
+      </section>
+    </aside>
+  </main>
+</div>
+
+<!-- target picker -->
+<div class="sheet" id="mapSheet" hidden role="dialog" aria-modal="true" aria-label="Choose a target">
+  <div class="sheet-card">
+    <div class="sheet-head"><b>Choose a target</b><span class="count" id="mapCount"></span><button class="icon" type="button" data-close aria-label="Close">x</button></div>
+    <div class="tabs" id="mapTabs" role="tablist"></div>
+    <div class="grid maps" id="mapGrid"></div>
+  </div>
+</div>
+
+<!-- ammo picker -->
+<div class="sheet" id="ammoSheet" hidden role="dialog" aria-modal="true" aria-label="Choose a round">
+  <div class="sheet-card">
+    <div class="sheet-head"><b>Choose a round</b><span class="count" id="ammoCount"></span><button class="icon" type="button" data-close aria-label="Close">x</button></div>
+    <div class="tabs" id="ammoTabs" role="tablist"></div>
+    <div class="grid ammo" id="ammoGrid"></div>
+  </div>
+</div>
+
+<!-- intro -->
+<div class="overlay" id="intro">
+  <div class="card">
+    <div class="logo" id="logo"></div>
+    <h1>BREACH</h1>
+    <p class="lede">An armour sandbox in 3D. Stack your own plates or load one of a hundred real targets, pick from seventy rounds, and <b>watch it go through, or not</b>, in slow motion. Every layer is worked out with real penetration physics.</p>
+    <div class="stats" id="stats"></div>
+    <button class="btn big" id="goSandbox" type="button">Open the range</button>
+    <button class="btn ghost" id="goDaily" type="button">Today's five calls</button>
+    <p class="keys">Drag to look around. Tap the target to aim. Fire.</p>
+  </div>
+</div>
+
+<!-- how it works -->
+<div class="overlay" id="about" hidden>
+  <div class="card left">
+    <h2>How it works</h2>
+    <p><b>The bench.</b> Stack up to ten plates. Set each one's material, thickness, angle and the gap in front of it. Sloping a plate makes the path through it longer and makes ricochets likely. After each shot you get the ballistic limit: the slowest impact that would still get through.</p>
+    <p><b>Penetration.</b> Inside a solid, the projectile and the target push on each other (Alekseevskii-Tate). A hard core stays rigid and pushes through; a soft lead bullet flattens and wears away; a long tungsten rod erodes like a jet of metal.</p>
+    <p><b>Thin plates.</b> A sheet can only resist as hard as it can shear and stretch around the hole, so it dishes, petals or gives up a plug long before a thick block would.</p>
+    <p><b>Shaped charges.</b> Rockets and missiles fire a copper jet at 8 km/s. Reactive tiles cut the jet, slat cages catch the warhead, tandem warheads beat both.</p>
+    <p><b>The 3D view.</b> The physics runs in the plane of the shot; the cutaway shows that exact slice. Fragments and pellets spread out of it for the picture.</p>
+    <p class="dim">Numbers are tuned against published test results: armour ratings, gel and water depths, concrete penetration. It is a model, not a ballistics lab.</p>
+    <button class="btn" id="aboutClose" type="button">Got it</button>
+  </div>
+</div>
+
+<!-- daily results -->
+<div class="overlay" id="dailyDone" hidden>
+  <div class="card">
+    <div class="kicker" id="ddDate">TODAY</div>
+    <div class="total" id="ddTotal">0</div>
+    <div class="outof">out of 5 calls</div>
+    <div class="verdict" id="ddVerdict"></div>
+    <ol class="rows" id="ddRows"></ol>
+    <div class="row-btns">
+      <button class="btn big" id="ddShare" type="button">Copy result</button>
+      <button class="btn ghost" id="ddSandbox" type="button">Back to the range</button>
+    </div>
+    <p class="next-in" id="ddNext"></p>
+  </div>
+</div>
+
+<script src="../../shared/bp.js"></script>
+<script src="physics.js"></script>
+<script src="ammo.js"></script>
+<script src="maps.js"></script>
+<script src="maps-a.js"></script>
+<script src="maps-b.js"></script>
+<script src="maps-c.js"></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

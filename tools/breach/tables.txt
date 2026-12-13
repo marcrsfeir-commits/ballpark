@@ -1,0 +1,150 @@
+MATERIALS (id | name | density kg/m3 | strength Rt MPa | kind)
+air | Air | 1.225 | 0 | gas
+vacuum | Vacuum | 0 | 0 | gas
+slatgap | Slat cage | 1.225 | 0 | gas
+water | Water | 1000 | 0 | fluid
+gel | Ballistic gel | 1060 | 3 | soft
+clay | Backing clay | 1500 | 6 | soft
+foam | Foam | 40 | 0 | soft
+snow | Packed snow | 400 | 2 | soil
+ice | Ice | 917 | 25 | glass
+soil | Packed earth | 1700 | 20 | soil
+sand | Dry sand | 1600 | 35 | soil
+gravel | Gravel | 1900 | 60 | soil
+paper | Paper (stacked) | 800 | 25 | paper
+cardboard | Cardboard | 120 | 2 | paper
+pine | Pine | 500 | 40 | wood
+oak | Oak | 750 | 70 | wood
+plywood | Plywood | 600 | 50 | wood
+drywall | Gypsum board | 700 | 8 | board
+brick | Brick | 1900 | 250 | masonry
+cmu | Concrete block | 2000 | 220 | masonry
+concrete | Concrete | 2300 | 390 | concrete
+rconcrete | Reinforced concrete | 2400 | 420 | concrete
+hsconcrete | High-strength concrete | 2450 | 800 | concrete
+uhpc | Fibre UHPC | 2550 | 1150 | concrete
+granite | Granite | 2700 | 1500 | stone
+limestone | Limestone | 2500 | 600 | stone
+sandstone | Sandstone | 2300 | 350 | stone
+asphalt | Asphalt | 2300 | 120 | stone
+glass | Window glass | 2500 | 1500 | glass
+tglass | Tempered glass | 2500 | 1500 | glass
+lglass | Laminated glass | 2400 | 1300 | glass
+bglass | Ballistic glass | 2350 | 1800 | glass
+pc | Polycarbonate | 1200 | 260 | polymer
+acrylic | Acrylic | 1180 | 220 | polymer
+rubber | Rubber | 1150 | 35 | polymer
+plastic | Plastic | 1050 | 80 | polymer
+leather | Leather | 900 | 30 | fabric
+linen | Layered linen | 350 | 10 | fabric
+aramid | Aramid (Kevlar) | 1100 | 1300 | fabric
+aramidc | Aramid composite | 1300 | 1100 | fabric
+uhmwpe | UHMWPE (Dyneema) | 970 | 1500 | fabric
+zylon | Zylon | 1540 | 1400 | fabric
+nextel | Nextel/Kevlar blanket | 1400 | 700 | fabric
+cfrp | Carbon fibre | 1600 | 700 | composite
+honeycomb | Aluminium honeycomb | 80 | 6 | composite
+ablator | Heat-shield ablator | 270 | 8 | composite
+electronics | Electronics | 1800 | 150 | misc
+battery | Battery cells | 2400 | 200 | misc
+alumina | Alumina ceramic | 3900 | 4500 | ceramic
+sic | Silicon carbide | 3200 | 5500 | ceramic
+b4c | Boron carbide | 2520 | 6000 | ceramic
+alu | Aluminium | 2700 | 1000 | metal
+al5083 | Aluminium armour | 2660 | 1300 | metal
+ti | Titanium alloy | 4430 | 4000 | metal
+mild | Mild steel | 7850 | 2000 | metal
+plate | Tempered armour plate | 7850 | 3000 | metal
+hsla | Boron steel | 7850 | 3500 | metal
+rha | RHA armour steel | 7850 | 5500 | metal
+ar500 | AR500 armour plate | 7850 | 6800 | metal
+fh | Face-hardened armour | 7850 | 6500 | metal
+hy80 | HY-80 hull steel | 7850 | 4300 | metal
+hardplate | Hardplate steel | 7850 | 6000 | metal
+castiron | Cast iron | 7200 | 2300 | metal
+castal | Cast aluminium | 2700 | 900 | metal
+copper | Copper | 8960 | 1600 | metal
+lead | Lead | 11340 | 250 | metal
+gold | Gold | 19300 | 650 | metal
+tungsten | Tungsten alloy | 17600 | 6200 | metal
+du | Depleted uranium | 18600 | 5800 | metal
+era | Reactive armour tile | 1800 | 400 | era
+era5 | Heavy reactive armour | 3500 | 1500 | era
+
+AMMO (id | category | name | mass g | calibre mm | speed m/s | default range m | approx RHA steel penetration mm)
+pubdart | Thrown & bows | Pub dart (tungsten) | 22 | 2.4 | 12 | 2.37 | 0
+blowdart | Thrown & bows | Blowgun dart | 1.2 | 1.5 | 60 | 6 | 0
+baseball | Thrown & bows | Fastball | 145 | 73 | 42 | 18.4 | 0
+puck | Thrown & bows | Hockey slapshot | 170 | 76 | 45 | 10 | 0
+golf | Thrown & bows | Golf drive | 46 | 43 | 70 | 20 | 0
+brick | Thrown & bows | Thrown brick | 2500 | 90 | 12 | 5 | 0
+slingshot | Thrown & bows | Slingshot steel ball | 3.5 | 9.5 | 70 | 10 | 0
+longbow | Thrown & bows | Longbow war arrow | 70 | 10 | 50 | 50 | 0
+arbalest | Thrown & bows | Arbalest quarrel | 85 | 12 | 48 | 40 | 0
+compound | Thrown & bows | Compound bow broadhead | 28 | 8 | 95 | 30 | 0
+crossbow | Thrown & bows | Modern crossbow bolt | 27 | 8.8 | 125 | 30 | 0
+jav | Thrown & bows | Olympic javelin | 800 | 25 | 30 | 40 | 0
+speargun | Thrown & bows | Speargun shaft | 140 | 7 | 16 | 3 | 0
+chicken | Thrown & bows | Chicken gun (1.8 kg bird) | 1800 | 120 | 160 | 5 | 0
+hail | Thrown & bows | Hailstone (5 cm) | 60 | 50 | 30 | - | 0
+cannonball | Thrown & bows | 12-pounder cannonball | 5440 | 112 | 440 | 300 | 0
+musket | Thrown & bows | Musket ball (.69) | 31 | 17.5 | 420 | 50 | 0
+bb | Air & tools | Steel BB | 0.35 | 4.5 | 150 | 5 | 0
+airsoft | Air & tools | Airsoft BB | 0.2 | 6 | 100 | 5 | 0
+paintball | Air & tools | Paintball | 3.2 | 17.3 | 90 | 10 | 0
+pellet | Air & tools | .22 air rifle pellet | 0.95 | 5.5 | 280 | 15 | 0
+nail | Air & tools | Powder-actuated nail | 4.5 | 3.7 | 100 | 0.05 | 0
+coil | Air & tools | Hobby coilgun slug | 5 | 6 | 40 | 3 | 0
+p22 | Handguns | .22 LR | 2.6 | 5.7 | 330 | 10 | 0
+p380 | Handguns | .380 ACP | 6.2 | 9 | 290 | 10 | 0
+p9 | Handguns | 9 mm FMJ | 8 | 9 | 360 | 10 | 0
+p9hp | Handguns | 9 mm hollow point | 8 | 9 | 360 | 10 | 0
+p45 | Handguns | .45 ACP | 14.9 | 11.5 | 260 | 10 | 0
+p357 | Handguns | .357 Magnum | 10.2 | 9.1 | 440 | 10 | 0
+p44 | Handguns | .44 Magnum | 15.6 | 10.9 | 436 | 10 | 0
+p500 | Handguns | .500 S&W Magnum | 22.7 | 12.7 | 580 | 10 | 0
+p57 | Handguns | 5.7x28 mm (steel tip) | 2 | 5.7 | 716 | 10 | 0
+birdshot | Shotguns | 12 ga birdshot | 32 | 18.5 | 390 | 10 | 0
+buck | Shotguns | 12 ga 00 buckshot | 31.5 | 18.5 | 400 | 10 | 0
+slug | Shotguns | 12 ga slug | 28 | 18.5 | 480 | 20 | 0
+flechette | Shotguns | Tungsten flechettes | 21 | 18.5 | 550 | 15 | 0
+r556 | Rifles | 5.56 mm M193 | 3.56 | 5.7 | 990 | 50 | 0
+r855 | Rifles | 5.56 mm M855 (steel tip) | 4 | 5.7 | 940 | 50 | 7
+r762x39 | Rifles | 7.62x39 mm | 7.9 | 7.9 | 720 | 50 | 0
+r308 | Rifles | 7.62x51 mm M80 ball | 9.5 | 7.82 | 840 | 100 | 0
+r762ap | Rifles | 7.62x51 mm AP (tungsten carbide) | 5.2 | 5.6 | 910 | 100 | 13
+r3006ap | Rifles | .30-06 M2 AP | 6.3 | 6.2 | 870 | 50 | 12
+r338 | Rifles | .338 Lapua Magnum | 16.2 | 8.6 | 900 | 300 | 0
+r50 | Heavy rifles | .50 BMG ball | 42 | 12.95 | 890 | 300 | 3
+r50ap | Heavy rifles | .50 BMG M2 AP | 38 | 10.9 | 887 | 100 | 27
+r50slap | Heavy rifles | .50 SLAP (tungsten sabot) | 22 | 7.6 | 1200 | 300 | 49
+r145 | Heavy rifles | 14.5x114 mm API | 45 | 12.5 | 1000 | 300 | 31
+c20 | Autocannon | 20 mm cannon AP | 100 | 14 | 1030 | 500 | 49
+c25 | Autocannon | 25 mm APFSDS | 135 | 9.6 | 1385 | 1000 | 71
+c30 | Autocannon | 30 mm GAU-8 API | 300 | 20 | 1010 | 500 | 84
+c40 | Autocannon | 40 mm Bofors AP (WW2) | 890 | 40 | 870 | 500 | 56
+k88 | Tank & naval guns | 88 mm APCBC (WW2) | 10200 | 88 | 773 | 500 | 133
+k105 | Tank & naval guns | 105 mm APFSDS (DU) | 3800 | 24 | 1490 | 1500 | 408
+k125 | Tank & naval guns | 125 mm APFSDS (tungsten) | 4100 | 24.4 | 1700 | 1500 | 491
+k120 | Tank & naval guns | 120 mm APFSDS (tungsten) | 5000 | 22 | 1670 | 2000 | 717
+k120du | Tank & naval guns | 120 mm APFSDS (DU) | 7300 | 25 | 1555 | 2000 | 759
+k155 | Tank & naval guns | 155 mm HE shell | 43500 | 155 | 320 | - | 0
+k16 | Tank & naval guns | 16-inch battleship AP shell | 1225000 | 406 | 762 | 1000 | 967
+pf | Rockets & missiles | Panzerfaust 60 (WW2) | 3000 | 149 | 45 | 50 | 200
+law | Rockets & missiles | M72 LAW (66 mm) | 1000 | 66 | 145 | 100 | 300
+rpg7 | Rockets & missiles | RPG-7 (PG-7V HEAT) | 2200 | 85 | 250 | 100 | 300
+rpg7vr | Rockets & missiles | RPG-7 (PG-7VR tandem) | 4500 | 105 | 200 | 100 | 650
+at4 | Rockets & missiles | AT4 (84 mm HEAT) | 1800 | 84 | 285 | 150 | 420
+javelin | Rockets & missiles | Javelin (tandem, top attack) | 8400 | 127 | 190 | - | 800
+hellfire | Rockets & missiles | Hellfire (tandem HEAT) | 9000 | 178 | 425 | - | 900
+kornet | Rockets & missiles | Kornet (tandem HEAT) | 7000 | 152 | 250 | - | 1150
+cruise | Rockets & missiles | Cruise missile (450 kg HE) | 1300000 | 520 | 250 | - | 0
+mk82 | Bombs | Mk 82 bomb (500 lb) | 241000 | 273 | 250 | - | 0
+mk84 | Bombs | Mk 84 bomb (2000 lb) | 925000 | 457 | 300 | - | 0
+blu109 | Bombs | BLU-109 penetrator (2000 lb) | 874000 | 370 | 300 | - | 137
+gbu28 | Bombs | GBU-28 bunker buster (5000 lb) | 2130000 | 370 | 330 | - | 404
+mop | Bombs | GBU-57 MOP (30,000 lb) | 13600000 | 800 | 350 | - | 667
+railgun | Exotic | EM railgun slug | 10000 | 60 | 2500 | 1000 | 258
+rods | Exotic | Rods from God (tungsten rod) | 9000000 | 300 | 3000 | - | 7000
+meteor | Exotic | Micrometeoroid (7 km/s) | 1.41 | 10 | 7000 | - | 3
+debris | Exotic | Space debris (steel bolt) | 20 | 8 | 10000 | - | 49
