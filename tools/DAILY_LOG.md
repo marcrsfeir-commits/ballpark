@@ -251,3 +251,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - BANKSHOT: more templates (windmill-style moving gate would need time in the sim; a one-way ramp; a water hazard that resets to the tee for 0); tier 4/5 windows are narrow (~0.03–0.1 % of shots), so watch whether the daily feels too hard. Adding templates changes future dailies, so add a cutover day like To Scale.
 - BREACH hub-patch.cjs bumps nineteen → twenty: now has to go twenty → twenty-one by hand.
+
+## 2026-12-14 (Mon) — NAPKIN: audited the 11-28 question batch (indexes 89–195)
+- Picks up the 12-09 idea. Checked all 107 questions by hand. The answers all held up; 15 notes or wordings were wrong or shaky and were fixed IN PLACE (indexes kept, answers unchanged, so saved scores still match):
+  - 97 dust ("a big share" became "part of"); 113 Nile is ~1.5x the USA's width, not 2x; 117 Trans-Siberian now says 7-hour time difference (not "eight time zones"); 120 Burj floors maths replaced by the ~240 m spire fact; 130 now "How long can a blue whale grow?" (30 m is the max, not typical); 134 monarch's whole body weighs ~0.5 g, not its wings; 135 hummingbird question names the ruby-throated (50–55 beats), note gives the range; 140 pizza note's maths didn't add up (3 bn × 8 ÷ 31.5 M = 760, not 350), now consistent; 146 "boil down"; 147 M2 note; 148 websites "in 2024"; 151 the 100k/day uploads are industry-wide, not Spotify; 176 removed "faster than an F1 car" (F1 does 300+); 189 Constitution is the "oldest", not "shortest"; 193 0.5 mm is medium sand, not fine.
+- Verified: questions.js parses (a stray double quote broke it once and was caught by the parse check), 212 questions, 212 unique texts, every photo key in pic.js HAVE and on disk. Puppeteer (SW bypassed) 1280×860 + 375×812: all 15 changed questions forced into today's set (5 sets) and played with the exact answer → text matches, "Spot On", 300/300 each; no horizontal scroll; 0 console errors. Hub shows the UPDATED note "Fixed 15 question notes and answers" at both widths, 0 errors. Screenshots looked right.
+- Test: %TEMP%/bp-pptr/napkin-audit.mjs (its "no photo" flags are lazy-load timing; the static key check is the real one), hub-note.mjs.
+- Version: ae21162.
+
+### Ideas
+- Napkin: the first 89 questions (original set) haven't had the same pass; a few are moving targets (emails/day, YouTube hours) that could say "as of 2024".
+- Napkin: 4 Wikipedia questions (160/161/162/194) is a lot of one topic for a 212-question bank.
