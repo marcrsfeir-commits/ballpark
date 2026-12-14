@@ -203,10 +203,29 @@ export function makeLaser(o) {
     }
     if (s.T > s.Tp) s.Tp = s.T;
     s.age += dt;
+    // phases, set by the temperature. Heat flowing out of a hot spot falls off roughly as 1/distance, so material is
+    // molten out to r (T - T0) / (Tm - T0) and boils out to r (T - T0) / (Tb - T0): just past the melting point only a
+    // small pool, a thousand times hotter and everything for a long way round turns to gas. Each front creeps out to
+    // its edge, faster the hotter the spot. Wood and plastic char first; the carbon left goes to gas near 3,900 K.
+    const tp = s.tg.part;
+    if (drv && s.kind === 'part' && tp && !tp.spent) {
+      const Tm = m.melt, Tb = m.burn ? 3900 : m.boil;
+      if (s.T > Tm) s.Fm = Math.min(Math.min(r * (s.T - T0) / Math.max(Tm - T0, 1), s.Rmax * 1.5), (s.Fm || 0) + dt * 0.002 * Math.sqrt(s.T / Tm));
+      if (s.T > Tb) s.Fv = Math.min(Math.min(r * (s.T - T0) / Math.max(Tb - T0, 1), s.Rmax * 1.5), (s.Fv || 0) + dt * 0.006 * Math.sqrt(s.T / Tb));
+      const fr = Math.max((s.Fm || 0) * 1.2, (s.Fv || 0) * 1.3);
+      if (fr > s.Rcap) s.Rcap = Math.min(fr, s.Rmax);
+      // the gas front has crossed the whole part: there is nothing left of it
+      if ((s.Fv || 0) >= s.Rmax * 0.98 || (s.T > Tb && s.hole && s.hole.r >= s.Rmax * 0.98)) {
+        const w = o.world();
+        tp.spent = { t: -Infinity, shot: w ? w.shots : 0, laser: true };
+        s.spent = tp; s.dirty = true;
+        if (o.puff) for (let i = 0; i < 4; i++) o.puff(s.pt.x + (Math.random() - 0.5) * s.Rmax * 0.3, s.pt.y + i * s.Rmax * 0.1, s.pt.z, i < 2 ? '#e9e4ff' : '#c9c2b8', Math.min(s.Rmax, 3) * (0.35 + i * 0.12), i < 2 ? { max: 0.6, op: 0.6 } : { max: 2, op: 0.25 });
+      }
+    }
     // a part melted through: the crater is a real hole in it (it grows a step at a time, up to the part's own size)
-    if (s.V > 0 && s.kind === 'part' && s.tg.part) {
+    if ((s.V > 0 || s.Fv > 0 || s.Fm > 0) && s.kind === 'part' && s.tg.part) {
       const prev = s.hole ? s.hole.r : 0;
-      const R = Math.min(Math.cbrt(3 * s.V / (2 * Math.PI)), s.Rmax, Math.max(prev, 2e-4) * 1.3 + 0.002);
+      const R = Math.min(Math.max(Math.cbrt(3 * s.V / (2 * Math.PI)), s.Fv || 0, (s.Fm || 0) * 0.6), s.Rmax, Math.max(prev, 2e-4) * 1.3 + 0.002);
       if (!s.hole && R > 2e-4) {
         const p = s.tg.part, w = o.world();
         s.hole = { x: s.pos.x, y: s.pos.y, z: s.pos.z, r: R, t: -Infinity, shot: w ? w.shots : 0, kind: m.burn ? 'burn' : 'melt', laser: true };
@@ -237,6 +256,7 @@ export function makeLaser(o) {
   let clock = 0, lastRefresh = 0, fxT = 0;
   const cur = { tg: null, s: null };
   // beam: { on, cx, cy, Tt: the temperature (K) it drives what it touches to, w metres }
+  const V3b = new THREE.Vector3(), V3c = new THREE.Vector3();
   function step(dt, b) {
     clock += dt;
     let hitInfo = null;
@@ -252,10 +272,33 @@ export function makeLaser(o) {
         hitInfo = s;
       }
       cur.s = s;
+      // the beam goes on through a hole it made, but the gas and plasma filling that hole soak up the beam (laser
+      // drillers call it plasma shielding), so the walls of the hole go on heating: a part keeps climbing towards the
+      // target even after the beam is through it
+      cur.thru = [];
+      if (t) {
+        const A = camera.position, B = t.pt, AB = V3b.copy(B).sub(A), L2 = AB.lengthSq();
+        for (const q of spots) {
+          if (q === s || !q.hole || q.kind !== 'part' || q.spent || !(q.lastHit > clock - 0.3) || L2 < 1e-12) continue;
+          const u = V3c.copy(q.pos).sub(A).dot(AB) / L2;
+          if (u <= 0 || u >= 1) continue;
+          if (V3c.copy(A).addScaledVector(AB, u).distanceTo(q.pos) < q.hole.r * 1.1 + q.r) { heat(q, dt, b.Tt, clock); cur.thru.push(q); }
+        }
+      }
       drawBeam(t ? t.pt : null, b, s, dt);
-    } else { beam.visible = false; cur.s = null; }
+      // the hole the beam runs through boils on: its gas pours out round the beam
+      for (const q of cur.thru) {
+        const Tb = q.m.burn ? 3900 : q.m.boil;
+        if (q.T > Tb && o.puff && Math.random() < dt * 12) {
+          const g = 1 + Math.min(Math.log10(q.T / Tb), 6) * 0.6, R = Math.max(q.hole.r, q.r * 4);
+          const Rp = Math.min(R, 1.5) * Math.min(g, 2);
+          o.puff(q.pos.x, q.pos.y, q.pos.z, q.T > 1e4 ? '#e9e4ff' : null, Rp * 0.8, { fire: q.T <= 1e4, max: 0.4, op: 0.55 });
+          o.puff(q.pos.x, q.pos.y + Rp * 0.5, q.pos.z, '#b9b2a8', Rp * 1.2, { max: 1.4, op: 0.22 });
+        }
+      }
+    } else { beam.visible = false; cur.s = null; cur.thru = []; }
     // everything else cools back (or warms back) towards the room
-    for (const s of spots) if (s !== cur.s) heat(s, dt, null, clock);
+    for (const s of spots) if (s !== cur.s && !(cur.thru && cur.thru.includes(s))) heat(s, dt, null, clock);
     // a hole that grew: the parts (and the physics) have to know
     if (spots.some(s => s.dirty) && clock - lastRefresh > 0.08) { for (const s of spots) s.dirty = false; lastRefresh = clock; o.holesChanged(); }
     upload();
@@ -323,12 +366,18 @@ export function makeLaser(o) {
       if (s.fire > 0 || (m.burn && s.T > 480)) o.puff(end.x, end.y, end.z, s.fire > 0 ? '#3a3632' : '#77706a', S * 1.5, { max: 1.6, op: 0.4 });
       if (s.fire > 0) o.puff(end.x, end.y + S * 0.5, end.z, null, S * 1.2, { fire: true, max: 0.35, op: 0.8 });
       // boiling off: metal vapour, bright where it leaves and dull grey as it cools
-      if (heatMode && !m.burn && s.kind === 'part' && s.T > m.boil) { o.puff(end.x, end.y, end.z, null, S * 1.3, { fire: true, max: 0.45, op: 0.85 }); o.puff(end.x, end.y + S * 0.4, end.z, '#b9b2a8', S * 1.8, { max: 1.5, op: 0.35 }); }
+      const Tb = m.burn ? 3900 : m.boil;
+      if (heatMode && s.kind === 'part' && s.T > Tb) {
+        const g = 1 + Math.min(Math.log10(s.T / Tb), 6) * 0.6, Fv = Math.max(s.Fv || 0, S);
+        o.puff(end.x, end.y, end.z, s.T > 1e4 ? '#e9e4ff' : null, Math.min(Fv * 1.2, S * 1.3 * g * 3), { fire: s.T <= 1e4, max: 0.45, op: 0.85 });
+        o.puff(end.x, end.y + S * 0.4 * g, end.z, '#b9b2a8', S * 1.8 * g, { max: 1.5, op: 0.35 });
+      }
       if (!heatMode && s.T < 250) o.puff(end.x, end.y - S * 0.3, end.z, '#eef6ff', S * 1.4, { max: 1.4, op: 0.3 });
     }
   }
   function clear() {
     for (const s of spots) if (s.hole && s.tg.part) { const i = s.tg.part.holes.indexOf(s.hole); if (i >= 0) s.tg.part.holes.splice(i, 1); }
+    for (const s of spots) if (s.spent && s.spent.spent && s.spent.spent.laser) s.spent.spent = null;
     spots = []; upload(); beam.visible = false;
   }
   // forget the spots without touching the parts (the world was rebuilt or repaired: its holes are gone already)
