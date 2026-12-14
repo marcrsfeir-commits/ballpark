@@ -761,7 +761,11 @@ export function createView(canvas) {
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
   catch (e) { return null; }
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, coarse ? 1.5 : 2));
+  // drawn at no more than 1.25x (a 4K screen at 150% is 2.25x the pixels of 1x, and every pixel runs the lighting);
+  // while frames take too long the ratio steps down, and it goes back up when things are still
+  const PR_BASE = Math.min(devicePixelRatio || 1, 1.25), PR_MIN = Math.min(PR_BASE, 0.75);
+  let prNow = PR_BASE, prSlow = 0, prFast = 0, prLast = 0, quietN = 0, forceDraw = true;
+  renderer.setPixelRatio(prNow);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
@@ -1747,7 +1751,7 @@ export function createView(canvas) {
   }
   // a standing part of the target holds up the scenery that leans on it (the slice runs on round the building)
   const wreckAnchor = (x, y, z, r) => Math.abs(z) <= depth / 2 + r && solidAt(x, y, 0);
-  const WR = makeWreck({ env, coarse, reduce: reduceM, onBreak: wreckRubble, shield: wreckShield, anchor: wreckAnchor });
+  const WR = makeWreck({ env, coarse, reduce: reduceM, onBreak: wreckRubble, shield: wreckShield, anchor: wreckAnchor, solid: (x, y, z) => solidAt(x, y, z) });
   WR.patchScorch(floorMat);
   function breakables() {
     const caps = new Set(xcaps.map(c => c.mesh)), out = [];
@@ -2301,16 +2305,22 @@ export function createView(canvas) {
   }
   let fxLive = false;
   function setLive(on) { fxLive = !!on; }
+  let fxQuiet = false;
   function stepFx(dV, dS) {
     cV += dV;
     let alive = FX.step(dV, dS);
-    if (WR.step(dV, dS)) alive = true;
-    if (stepRigs(dV)) alive = true;
-    if (stepPeople(dV)) alive = true;
+    // 'quiet': the only thing alive is debris lying still until it is time for it to go (nothing on screen changes)
+    const fxA = alive, wrA = WR.step(dV, dS);
+    if (wrA) alive = true;
+    let other = false;
+    if (stepRigs(dV)) other = true;
+    if (stepPeople(dV)) other = true;
     hclk += dV * 1000;
-    if (updateHeat(hclk)) alive = true;
-    if (stepGrow(dV, dS)) alive = true;
-    if (shakeAmt > 0) { shakeAmt = Math.max(0, shakeAmt - dS * 2.4); alive = true; }
+    if (updateHeat(hclk)) other = true;
+    if (stepGrow(dV, dS)) other = true;
+    if (shakeAmt > 0) { shakeAmt = Math.max(0, shakeAmt - dS * 2.4); other = true; }
+    if (other) alive = true;
+    fxQuiet = alive && !other && (!fxA || FX.quiet()) && (!wrA || WR.quiet());
     return alive;
   }
 
@@ -2562,6 +2572,7 @@ export function createView(canvas) {
     motes = new THREE.Points(g, new THREE.PointsMaterial({ map: moteTex, size: a.L * 0.09, color: '#d8dde4', transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true }));
     motes.frustumCulled = false; scene.add(motes);
   }
+  function holdCam() { userTook = true; tween = null; wide = null; }
   function resetFollow() {
     userTook = false; wide = null;
     if (T) { controls.maxDistance = Math.max(S * 8, camera.position.distanceTo(controls.target) * 1.05); }
@@ -2624,7 +2635,11 @@ export function createView(canvas) {
   // the state of a material at temperature T (K): th = Phys.therm-style { melt, burn }, o: what has happened to it
   function stateOf(T, th, o = {}) {
     let s;
-    if (o.vap) s = 'Vaporizing';
+    if (T >= 1.8e12) s = 'Quark-gluon plasma (protons and neutrons melted)';
+    else if (T >= 1e10) s = 'Nuclear plasma (nuclei broken into protons and neutrons)';
+    else if (T >= 1e4) s = 'Plasma (atoms stripped of their electrons)';
+    else if (!(T > 0)) s = 'Solid, at absolute zero';
+    else if (o.vap) s = 'Vaporizing';
     else if (o.gas) s = 'Gas';
     else if (th.burn) s = o.spent ? 'Burnt out' : T >= th.melt ? 'Burning' : o.char ? 'Charred' : T >= 373 ? 'Hot' : T < 263 ? 'Solid, frosted over' : 'Solid';
     else if (o.mid === 'water') s = T >= 373 ? 'Boiling' : T <= 273 ? 'Frozen (ice)' : 'Liquid';
@@ -2756,6 +2771,8 @@ export function createView(canvas) {
   }
   let lzHoles = false;
   const LZ = makeLaser({ scene, camera, Phys, target: laserTarget, spark: (...a) => FX.spark(...a), puff: (...a) => FX.puff(...a),
+    // molten droplets run out of the pool and fall, orange at first, dark once they have cooled
+    drip: d => { const sm = smOf(), g = env.vac ? 0 : 9.8 * sm * sm, rn = () => Math.random() - 0.5; for (let i = 0; i < d.n; i++) FX.chunk({ x: d.x, y: d.y, z: d.z, vx: rn() * 0.5 * sm, vy: Math.random() * 0.35 * sm, vz: rn() * 0.5 * sm, s: d.size * (0.6 + Math.random() * 0.8), color: new THREE.Color('#2a2623'), g, drag: 0.15, glow: reduceM ? 0.7 : 1, cool: 1.8 }); },
     hurt: (g, l, zl) => hurt(g, l, zl, 0), holesChanged: () => { lzHoles = true; }, world: () => T && T.world });
   function laserStep(dt, b) { const r = LZ.step(dt, b); r.holes = lzHoles; lzHoles = false; return r; }
   function pick(cx, cy) {
@@ -2775,10 +2792,32 @@ export function createView(canvas) {
     return null;
   }
 
+  // a shot from the camera through a screen point (null: the middle of the view). p is where the ray first meets
+  // something (a part, a person, a piece of scenery or the ground), or a point out in the air if it meets nothing
+  function shootRay(cx, cy) {
+    if (!T) return null;
+    const r = canvas.getBoundingClientRect();
+    if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+    const hp = pick(cx, cy);
+    ndc.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const o = ray.ray.origin.clone(), d = ray.ray.direction.clone().normalize();
+    let best = Infinity, p = null, kind = 'air';
+    if (hp) { p = new V3(hp.x, hp.y, hp.z); best = p.distanceTo(o); kind = 'part'; }
+    const extra = [];
+    for (const P of people.values()) if (P.body && !P.rig.hidden) extra.push(P.body);
+    for (const c of xgroup.children) if (c.visible && c.isMesh && !c.isInstancedMesh) extra.push(c);
+    const hs = ray.intersectObjects(extra, true);
+    if (hs.length && hs[0].distance < best) { best = hs[0].distance; p = hs[0].point.clone(); kind = 'scenery'; }
+    if (floor.visible && d.y < -1e-6) { const t = (gy() - o.y) / d.y; if (t > 0 && t < best) { best = t; p = o.clone().addScaledVector(d, t); kind = 'ground'; } }
+    if (!p) p = o.clone().addScaledVector(d, Math.max(camera.position.distanceTo(controls.target), S));
+    return { o: o.toArray(), d: d.toArray(), p: p.toArray(), kind };
+  }
+
   // ---------------------------------------------------------------- frame
   function resize() {
     const w = Math.max(50, canvas.clientWidth), h = Math.max(50, canvas.clientHeight);
-    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); forceDraw = true;
   }
   // tc: {auto, F, paused}. Auto: the particle systems run on screen time (their own built-in slow motion). Manual:
   // everything runs on one clock F times slower than real time, the view-time systems included (view time = real / sm).
@@ -2788,7 +2827,7 @@ export function createView(canvas) {
     const dS = tc.paused ? 0 : dt;
     env.manual = !tc.auto; env.F = Math.max(tc.F || 1, 1);
     const dV = tc.auto ? dS : dS / env.F / smOf();
-    let busy = false;
+    let busy = false, quiet = false;
     coneT += dt;
     if (ARM.step(dt)) busy = true;
     if (wide && !wide.p2 && !userTook && !bcamOn && (wide.B.dead || wide.B.cool >= 0.65)) {
@@ -2807,7 +2846,7 @@ export function createView(canvas) {
     }
     if (wide && !wide.p2 && !userTook && !bcamOn && wideStep(dt)) busy = true;
     if (!replaying) {
-      if (stepFx(dV, dS) && !tc.paused) busy = true;
+      if (stepFx(dV, dS) && !tc.paused) { if (fxQuiet) quiet = true; else busy = true; }
       if (growing.size && lastProg) updateDamage(lastProg);
     } else if (shakeAmt > 0) shakeAmt = 0;
     if (controls.update()) busy = true;
@@ -2822,8 +2861,24 @@ export function createView(canvas) {
     updateTags();
     // a device that is falling behind (frames over ~14 ms) redraws the shadow map every other frame
     dtAvg += (dt - dtAvg) * 0.1; shadowTick++;
-    renderer.shadowMap.needsUpdate = !busy || dtAvg < 0.014 || (shadowTick & 1) === 0;
-    renderer.render(scene, camera);
+    // debris waiting to go changes nothing on screen: draw a quarter of the frames, not all of them
+    const skip = quiet && !busy && !forceDraw && (++quietN & 3) !== 0;
+    if (quiet) busy = true;
+    // adaptive resolution: frames slower than ~20 ms for a while -> fewer pixels; fast again, or at rest -> back up
+    const nowMs = performance.now();
+    if (busy && !skip && prLast && nowMs - prLast < 250) {
+      const ft = nowMs - prLast;
+      if (ft > 20) { prFast = 0; if (++prSlow >= 8 && prNow > PR_MIN) { prNow = Math.max(PR_MIN, prNow - 0.25); prSlow = 0; renderer.setPixelRatio(prNow); forceDraw = true; } }
+      else if (ft < 13) { prSlow = 0; if (++prFast >= 90 && prNow < PR_BASE) { prNow = Math.min(PR_BASE, prNow + 0.25); prFast = 0; renderer.setPixelRatio(prNow); forceDraw = true; } }
+      else { prSlow = Math.max(0, prSlow - 1); }
+    }
+    prLast = busy && !skip ? nowMs : 0;
+    if (!busy && prNow !== PR_BASE) { prNow = PR_BASE; renderer.setPixelRatio(prNow); forceDraw = true; }
+    if (!skip) {
+      forceDraw = false;
+      renderer.shadowMap.needsUpdate = !busy || dtAvg < 0.014 || (shadowTick & 1) === 0;
+      renderer.render(scene, camera);
+    }
     if (warmG) { scene.remove(warmG); warmG = null; }
     if (shakeAmt > 0) camera.position.sub(shakeOff);
     return busy;
@@ -2831,11 +2886,11 @@ export function createView(canvas) {
 
   return {
     renderer, camera, controls, scene, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
-    setPaths, pathTo, pathOff, clearPaths, setFrags, burst, casingBurst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, probe, resize, frame,
+    shootRay, setPaths, pathTo, pathOff, clearPaths, setFrags, burst, casingBurst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, holdCam, pick, probe, resize, frame,
     camInfo: () => ({ pos: camera.position.toArray().map(v => +v.toFixed(2)), tgt: controls.target.toArray().map(v => +v.toFixed(2)), wide: wide ? +wide.dist.toFixed(1) : 0, S: +S.toFixed(2), fog: scene.fog ? [+scene.fog.near.toFixed(1), +scene.fog.far.toFixed(1)] : null, live: fxLive, took: userTook }),
     laserStep, laserClear: () => LZ.clear(), laserSpots: () => LZ.spots(),
     weaponFire: () => ARM.fire(), weapon: () => ARM.current(),
-    blasts: () => FX.blasts(), wound, hurt, peopleStart, peopleReset, peopleInfo, trail, explode, ejecta, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, wreckStats: () => WR.stats(), fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
+    pixelRatio: () => prNow, blasts: () => FX.blasts(), wound, hurt, peopleStart, peopleReset, peopleInfo, trail, explode, ejecta, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, wreckStats: () => WR.stats(), wreckRests: () => WR.rests(), fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
     bulletCam, bcamPose, preview, setMotes, capDetail, dioReady, get bcamOn() { return bcamOn; },
     roundStart, tick, record, seek, goLive, get frameNo() { return FR; }, get replaying() { return replaying; }, cvAt: i => cvT[i],
     setDress(on) { dressOn = !!on; }, get dressed() { return dressed; }, hasDress: id => !!DIORAMAS[id],

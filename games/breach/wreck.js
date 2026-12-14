@@ -129,33 +129,56 @@ function segVel(s, t, o) {
 }
 // the flight of a chunk from (x,y,z) at speed v: pieces between bounces on the floor (y = floor, null: none),
 // the last one sliding to a stop. Returns { segs, rest: time it stops (Infinity if never) }
-function plan(x, y, z, vx, vy, vz, k, floor, bounce, half, a) {
+function plan(x, y, z, vx, vy, vz, k, floor, bounce, half, a, solid) {
   const segs = [{ t0: 0, x, y, z, vx, vy, vz, k, a }];
-  if (floor == null) return { segs, rest: Infinity };
-  const fy = floor + half;
-  if (y < fy) segs[0].y = fy;
-  let s = segs[0];
-  for (let b = 0; b < 3; b++) {
-    // when does it come down to the floor? (step out, then bisect)
-    const yAt = t => segAt(s, t, P).y - fy;
-    let lo = s.t0, hi = -1, h = 0.02 + Math.abs(s.vy) / 9.8 * 0.1;
-    for (let i = 0; i < 400; i++) { const t = lo + h; if (yAt(t) < 0) { hi = t; break; } lo = t; h *= 1.25; if (lo - s.t0 > 600) break; }
+  const fy = floor == null ? null : floor + half;
+  if (fy == null && !solid) return { segs, rest: Infinity };
+  if (fy != null && y < fy) segs[0].y = fy;
+  let s = segs[0], ghost = solid ? !!solid(s.x, s.y, s.z) : false, budget = solid ? 240 : 0, fb = 0;
+  // a slide to a stop must not end inside a wall: cut its speed until its end is in the open
+  const slide = (t0, X, Y, Zz, Wv) => {
+    const sg = { t0, x: X, y: Y, z: Zz, vx: Wv.vx * 0.5, vy: 0, vz: Wv.vz * 0.5, k: 3.5, a: 0 };
+    if (solid) for (let i = 0; i < 6 && solid(sg.x + sg.vx / 3.5, sg.y, sg.z + sg.vz / 3.5); i++) { sg.vx *= i < 5 ? 0.5 : 0; sg.vz *= i < 5 ? 0.5 : 0; }
+    return sg;
+  };
+  for (let b = 0; b < 8; b++) {
+    // the next thing it meets: the floor, or the start of a standing wall (stepped finely while the budget lasts)
+    let lo = s.t0, hi = -1, kind = 0, h = 0.02 + Math.abs(s.vy) / 9.8 * 0.1;
+    for (let i = 0; i < 400; i++) {
+      let hh = h;
+      if (budget > 0) { segVel(s, lo, VV); hh = Math.min(h, 0.1 / Math.max(Math.hypot(VV.vx, VV.vy, VV.vz), 0.1)); }
+      const t = lo + hh; segAt(s, t, P);
+      if (fy != null && P.y < fy) { hi = t; kind = 1; break; }
+      if (budget > 0) { budget--; const ins = solid(P.x, P.y, P.z); if (ghost) { if (!ins) ghost = false; } else if (ins) { hi = t; kind = 2; break; } }
+      lo = t; if (hh === h) h *= 1.25; if (lo - s.t0 > 600) break;
+    }
     if (hi < 0) return { segs, rest: Infinity };
-    for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (yAt(m) < 0) hi = m; else lo = m; }
-    const Q = segAt(s, hi, { x: 0, y: 0, z: 0 }), W = segVel(s, hi, { vx: 0, vy: 0, vz: 0 });
-    const up = b < 2 && W.vy < 0 ? -W.vy * bounce : 0;
-    if (up > 0.6) { s = { t0: hi, x: Q.x, y: fy, z: Q.z, vx: W.vx * 0.55, vy: up, vz: W.vz * 0.55, k, a }; segs.push(s); continue; }
-    // slides to a stop
-    const kk = 3.5;
-    segs.push({ t0: hi, x: Q.x, y: fy, z: Q.z, vx: W.vx * 0.5, vy: 0, vz: W.vz * 0.5, k: kk, a: 0 });
-    return { segs, rest: hi + 2.2 };
+    if (kind === 1) {
+      const yAt = t => segAt(s, t, P).y - fy;
+      for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (yAt(m) < 0) hi = m; else lo = m; }
+      const Q = segAt(s, hi, { x: 0, y: 0, z: 0 }), W = segVel(s, hi, { vx: 0, vy: 0, vz: 0 });
+      const up = fb < 2 && W.vy < 0 ? -W.vy * bounce : 0;
+      if (up > 0.6) { s = { t0: hi, x: Q.x, y: fy, z: Q.z, vx: W.vx * 0.55, vy: up, vz: W.vz * 0.55, k, a }; segs.push(s); fb++; continue; }
+      segs.push(slide(hi, Q.x, fy, Q.z, W));
+      return { segs, rest: hi + 2.2 };
+    }
+    // a wall: find where it starts, which way it faces, and bounce off it
+    for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; segAt(s, m, P); if (solid(P.x, P.y, P.z)) hi = m; else lo = m; }
+    const Lp = segAt(s, lo, { x: 0, y: 0, z: 0 }), Hp = segAt(s, hi, { x: 0, y: 0, z: 0 }), W = segVel(s, lo, { vx: 0, vy: 0, vz: 0 });
+    const ax = [!solid(Lp.x, Hp.y, Hp.z), !solid(Hp.x, Lp.y, Hp.z), !solid(Hp.x, Hp.y, Lp.z)];
+    if (!ax[0] && !ax[1] && !ax[2]) { const m = Math.max(Math.abs(W.vx), Math.abs(W.vy), Math.abs(W.vz)); ax[0] = Math.abs(W.vx) === m; ax[1] = !ax[0] && Math.abs(W.vy) === m; ax[2] = !ax[0] && !ax[1]; }
+    if (ax[1] && W.vy < 0 && -W.vy * 0.25 <= 0.6) { segs.push(slide(lo, Lp.x, Lp.y, Lp.z, W)); return { segs, rest: lo + 2.2 }; }
+    const R = 0.25, D = 0.8;
+    s = { t0: lo, x: Lp.x, y: Lp.y, z: Lp.z, vx: ax[0] ? -W.vx * R : W.vx * D, vy: ax[1] ? -W.vy * R : W.vy * D, vz: ax[2] ? -W.vz * R : W.vz * D, k, a };
+    segs.push(s);
   }
   return { segs, rest: Infinity };
 }
+const VV = { vx: 0, vy: 0, vz: 0 };
 const P = { x: 0, y: 0, z: 0 };
 function segOf(segs, t) { let s = segs[0]; for (let i = 1; i < segs.length; i++) if (segs[i].t0 <= t) s = segs[i]; return s; }
 
-export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
+export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor, solid }) {
   // ---- the body texture and the uniforms every patched material shares
   let rows = 64;
   let data = new Float32Array(TEXW * rows * 4);
@@ -477,7 +500,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
       bo.vap = vapor && d < rf * 0.9;
       if (bo.vap) v = Math.max(v, Math.min(3000, 0.12 * 0.4 * Math.pow(rf, 2.5) / (tf * Math.pow(d, 1.5))));
       bo.ta = arrive(d);
-      const fly = plan(cx, cy, cz, dx / n * v, dy / n * v, dz / n * v, C.drag, fl, C.bounce, Math.max(half, 0.01), env.vac ? 0 : -9.8);
+      const fly = plan(cx, cy, cz, dx / n * v, dy / n * v, dz / n * v, C.drag, fl, C.bounce, Math.max(half, 0.01), env.vac ? 0 : -9.8, solid);
       bo.segs = fly.segs; bo.rest = fly.rest; bo.v = [dx / n * v, dy / n * v, dz / n * v]; bo.size = size;
       bo.ax = new V3(R() - 0.5, R() - 0.5, R() - 0.5).normalize();
       bo.w = Math.min(60, v / Math.max(size, 0.1) * (0.25 + R() * 0.6)) * (R() < 0.5 ? -1 : 1);
@@ -487,11 +510,19 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
       if (bo.fall) {
         const dn = Math.hypot(Math.max(bo.x0 - ox, 0, ox - bo.x1), Math.max(bo.y0 - oy, 0, oy - bo.y1), Math.max(bo.z0 - oz, 0, oz - bo.z1));
         bo.ta = arrive(dn) + 0.04; bo.vap = false; bo.glow0 = 0; bo.char = 0;
-        const f2 = plan(cx, cy, cz, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, C.drag, fl, C.bounce * 0.6, Math.max(cy - bo.y0, 0.01), -9.8);
+        const f2 = plan(cx, cy, cz, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, C.drag, fl, C.bounce * 0.6, Math.max(cy - bo.y0, 0.01), -9.8, solid);
         bo.segs = f2.segs; bo.rest = f2.rest; bo.v = [0, 0, 0];
         bo.w = (0.3 + R() * 0.9) / Math.max(1, Math.sqrt(size)) * (R() < 0.5 ? -1 : 1);
       }
-      G.settle = Math.max(G.settle, bo.ta + (isFinite(bo.rest) ? bo.rest : 30) + (bo.vap ? bo.tvap : 0));
+      // it lies where it fell for about 10 s of view time (the blast clock runs at sm x real time), then shrinks away
+      // over 0.6 s; one that never comes to rest is let go after 25 s
+      const smG = Math.max(env.sm || 1, 0.05);
+      bo.sh0 = Math.min(isFinite(bo.rest) ? bo.rest + 10 * smG : 25 * smG, 25 * smG);
+      // one that comes down still inside a wall (it started in it and never got out) is not left sitting there: it goes as it lands
+      if (solid && isFinite(bo.rest)) { const o = segAt(segOf(bo.segs, bo.rest), bo.rest, pv); if (solid(o.x, o.y, o.z)) { bo.inWall = true; bo.sh0 = bo.rest; } } bo.shd = 0.6 * smG;
+      const moveEnd = bo.ta + Math.min(isFinite(bo.rest) ? bo.rest : 30, bo.sh0) + (bo.vap ? bo.tvap : 0);
+      G.moveEnd = Math.max(G.moveEnd || 0, moveEnd); G.shFirst = Math.min(G.shFirst == null ? Infinity : G.shFirst, bo.ta + bo.sh0);
+      G.settle = Math.max(G.settle, bo.ta + bo.sh0 + bo.shd);
       writeIdent(bo.id, bo.side);
     }
     G.tape.push([G.f0 - 1, 0]);
@@ -503,7 +534,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
 
   // ---- the chunks at their blast's clock
   const q = new THREE.Quaternion(), tv = new V3(), pv = { x: 0, y: 0, z: 0 };
-  let live = false;
+  let live = false, wQuiet = false;
   function pose(G, dc) {
     if (dc === G.last) return;
     if (dc > G.settle && G.last > G.settle) { G.last = dc; return; }
@@ -522,6 +553,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
       q.setFromAxisAngle(bo.ax, th);
       let s = 1, glow = bo.glow0 > 0 ? bo.glow0 * Math.exp(-t / 1.2) : 0;
       if (bo.vap) { const k = t / bo.tvap; s = Math.max(0, 1 - k); glow = s > 0 ? 1 - 0.4 * k : 0; }
+      if (t > bo.sh0) { s *= Math.max(0, 1 - (t - bo.sh0) / bo.shd); if (s <= 0) glow = 0; }
       // T0 = c + move - s R c, so that a vertex v lands on c + move + s R (v - c)
       tv.copy(bo.c).applyQuaternion(q).multiplyScalar(s);
       data[o] = pv.x - tv.x; data[o + 1] = pv.y - tv.y; data[o + 2] = pv.z - tv.z; data[o + 3] = s;
@@ -545,7 +577,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
   // live: each blast's clock follows its fireball while that burns, then runs on view time (dV x sm = real seconds)
   function step(dV, dS) {
     if (!groups.length) return false;
-    let busy = false; live = true;
+    let busy = false, noisy = false; live = true;
     for (const G of groups) {
       const B = G.B;
       if (B && !B.dead) {
@@ -557,10 +589,11 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
         G.dc += ((G.rB || want) + (want - (G.rB || want)) * s) * dS;
       }
       pose(G, G.dc);
-      if (G.dc < G.settle) busy = true;
+      if (G.dc < G.settle) { busy = true; if (!(G.dc >= G.moveEnd && G.dc < G.shFirst)) noisy = true; }
     }
     live = false;
     upload();
+    wQuiet = busy && !noisy;
     return busy;
   }
   function record(f) { for (const G of groups) { const T = G.tape; if (T.length && T[T.length - 1][1] > G.settle && G.dc > G.settle) continue; if (!T.length || T[T.length - 1][1] !== G.dc || T[T.length - 1][0] < f - 1) T.push([f, G.dc]); } }
@@ -608,7 +641,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
     bodies = [null]; groups = []; data.fill(0); dirty = true; U.uNScorch.value = 0;
     upload();
   }
-  const stats = () => ({ falls: groups.map(G => G.falls || 0), fallen: groups.flatMap(G => G.bodies.filter(b => b.fall).map(b => ({ id: b.id, box: [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1].map(v => +v.toFixed(2)), ta: +b.ta.toFixed(3), rest: +b.rest.toFixed(2), moved: [data[b.id * 12], data[b.id * 12 + 1], data[b.id * 12 + 2]].map(v => +v.toFixed(2)) }))), msF: groups.map(G => G.msF || 0), ms: groups.map(G => G.ms), tris: groups.map(G => G.tris), groups: groups.length, bodies: bodies.length - 1, moving: groups.reduce((n, G) => n + G.bodies.filter(b => G.dc > b.ta).length, 0), geos: geos.size });
+  const stats = () => ({ clock: groups.map(G => [G.dc, G.moveEnd, G.shFirst, G.settle].map(v => +(+v).toFixed(2))), quiet: wQuiet, falls: groups.map(G => G.falls || 0), fallen: groups.flatMap(G => G.bodies.filter(b => b.fall).map(b => ({ id: b.id, box: [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1].map(v => +v.toFixed(2)), ta: +b.ta.toFixed(3), rest: +b.rest.toFixed(2), moved: [data[b.id * 12], data[b.id * 12 + 1], data[b.id * 12 + 2]].map(v => +v.toFixed(2)) }))), msF: groups.map(G => G.msF || 0), ms: groups.map(G => G.ms), tris: groups.map(G => G.tris), groups: groups.length, bodies: bodies.length - 1, moving: groups.reduce((n, G) => n + G.bodies.filter(b => G.dc > b.ta).length, 0), geos: geos.size });
   // the broken chunk a ray meets first, where it is now (its scenery geometry moved by its transform): for the probe.
   // Bounding spheres first, then the triangles of the chunks they let through (per geometry, listed once per blast)
   const triIdx = new WeakMap(), pa = new V3(), pb = new V3(), pc = new V3(), pq = new THREE.Quaternion(), ph = new V3(), pcen = new V3();
@@ -657,7 +690,9 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
   }
   // a chunk's state now: broken loose (it is no longer where its scenery was), how hot it glows, how charred
   const body = id => { const o = id * 12; return { broke: data[o + 10] === 1, glow: data[o + 8], char: data[o + 9] }; };
-  return { patch, patchScorch, prepare, blast, step, record, seek, truncate, clear, stats, body, pick, uniforms: U };
+  // where each chunk lies when it stops (for checks): [x, y, z] per chunk that comes to rest
+  const rests = () => groups.flatMap(G => G.bodies.filter(b => isFinite(b.rest) && b.segs && !b.inWall).map(b => { const o = segAt(segOf(b.segs, b.rest), b.rest, { x: 0, y: 0, z: 0 }); return [o.x, o.y, o.z]; }));
+  return { patch, patchScorch, prepare, blast, step, quiet: () => wQuiet, rests, record, seek, truncate, clear, stats, body, pick, uniforms: U };
 }
 
 const IDENT = new THREE.Matrix4();

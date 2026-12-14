@@ -262,6 +262,8 @@
       info: 'A lost 20 g steel bolt meeting a spacecraft head-on at 10 km/s.' },
     { id: 'lgg', cat: 'Exotic', name: 'Light-gas gun lab shot (8 km/s)', g: 0.24, mm: 6.35, rho: 1200, Yp: 70, N: 0.5, v: 8000, Cd: 0.5, kind: 'hyper', art: 'lgg', fixed: true, angle: 0,
       info: 'A 6.35 mm polycarbonate cylinder from a two-stage light-gas gun, the lab tool for hypervelocity impact tests.' },
+    { id: 'windslug', cat: 'Exotic', name: 'Wind slug (its air shock does the damage)', g: 0.5, mm: 20, rho: 2700, Yp: 300, N: 0.5, v: 3e7, Cd: 1, kind: 'bullet', art: 'alball', Lmm: 0.6, range: 8, rmax: 8,
+      info: 'A half-gram aluminium foil disc, 20 mm wide, fired at 30,000 km/s. It is so light for its size that the air strips its energy within a few metres, and that energy goes off along its path: the shock wave does the damage, not the disc. In vacuum it just hits like any other hypervelocity round.' },
   ];
   const CATS = ['Thrown & bows', 'Air & tools', 'Handguns', 'Shotguns', 'Rifles', 'Heavy rifles', 'Autocannon', 'Tank & naval guns', 'Rockets & missiles', 'Bombs', 'Exotic'];
   const api = { AMMO: A, AMMO_CATS: CATS };

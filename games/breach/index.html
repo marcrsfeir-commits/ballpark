@@ -41,14 +41,10 @@
         <button class="vb tog las" type="button" id="lasBtn" aria-pressed="false" aria-label="Laser: hold on anything to heat it up or cool it down">Laser</button>
       </div>
       <div class="laspanel" id="lasPanel" hidden role="group" aria-label="Laser">
-        <div class="las-mode">
-          <button type="button" class="lm on" id="lasHeat" aria-pressed="true">Heat</button>
-          <button type="button" class="lm" id="lasCool" aria-pressed="false">Cool</button>
-        </div>
-        <label class="las-row"><span>Power</span><input type="range" id="lasPow" min="0" max="1000" value="444" aria-label="Laser power"><b id="lasPowV">10 kW</b></label>
-        <label class="las-row"><span>Beam</span><input type="range" id="lasW" min="0" max="1000" value="482" aria-label="Beam width"><b id="lasWV">2 cm</b></label>
+        <label class="las-row" style="grid-template-columns:44px 1fr auto"><span>Temp</span><input type="range" id="lasTemp" min="0" max="1000" value="278" aria-label="Target temperature"><b id="lasTempV">3,000 K</b></label>
+        <label class="las-row" style="grid-template-columns:44px 1fr auto"><span>Beam</span><input type="range" id="lasW" min="0" max="1000" value="482" aria-label="Beam width"><b id="lasWV">2 cm</b></label>
         <p class="las-i" id="lasI"></p>
-        <p class="las-tip">Hold on anything to beam it. Right-drag or two fingers turn the camera. H laser, X heat or cool, Space beams at the aim.</p>
+        <p class="las-tip">Hold on anything to beam it. Right-drag or two fingers turn the camera. H laser, X hot or cold, Space beams at the aim.</p>
       </div>
       <div class="pop" id="pop" hidden aria-live="polite"></div>
       <div class="timebar" id="timebar" role="group" aria-label="Slow motion">
@@ -61,7 +57,7 @@
         <button class="tb-btn tb-auto on" type="button" id="tAuto" aria-pressed="true" title="Let the game pick the pace">Auto</button>
         <button class="tb-btn" type="button" id="tSkip" hidden title="Jump to the end of this shot">Skip</button>
       </div>
-      <div class="stage-tip" id="stageTip">Drag to orbit, pinch or scroll to zoom. Tap the target to aim. Hover (or hold a finger on) anything to read it.</div>
+      <div class="stage-tip" id="stageTip">Drag to orbit, pinch or scroll to zoom. Tap anywhere to fire from the camera at that spot. Hover (or hold a finger on) anything to read it.</div>
       <div class="probe" id="probe" hidden aria-hidden="true"><b class="pr-n"></b><span class="pr-sub"></span><span class="pr-t"></span><span class="pr-s"></span></div>
       <div class="glfail" id="glFail" hidden><b>3D is switched off</b><span>This browser could not start WebGL, so the range cannot be drawn. A recent Chrome, Edge, Firefox or Safari will work.</span></div>
     </div>
@@ -115,11 +111,11 @@
           </div>
         </div>
         <div class="fire-row">
-          <button class="btn fire" id="fire" type="button">FIRE</button>
+          <button class="btn fire" id="fire" type="button" hidden>FIRE</button>
           <button class="btn ghost" id="replay" type="button" disabled>Replay</button>
           <button class="btn ghost" id="reset" type="button" disabled>Repair</button>
         </div>
-        <p class="keys">Space fire (again mid-shot for a salvo) / J rewind / K pause / L forward / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round / H laser / X heat or cool</p>
+        <p class="keys">Click or tap to fire from the camera at that spot. Enter or F fires through the middle of the view, again mid-shot for a salvo / J rewind / K pause / L forward / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round / H laser / X laser hot or cold</p>
       </section>
 
       <section class="controls" id="dailyCtl" hidden>
@@ -183,7 +179,7 @@
     <div class="stats" id="stats"></div>
     <button class="btn big" id="goSandbox" type="button">Open the range</button>
     <button class="btn ghost" id="goDaily" type="button">Today's five calls</button>
-    <p class="keys">Drag to look around. Tap the target to aim. Fire.</p>
+    <p class="keys">Drag to look around. Tap to fire from where you are looking.</p>
   </div>
 </div>
 
@@ -196,7 +192,7 @@
     <p><b>Thin plates.</b> A sheet can only resist as hard as it can shear and stretch around the hole, so it dishes, petals or gives up a plug long before a thick block would.</p>
     <p><b>Shaped charges.</b> Rockets and missiles fire a copper jet at 8 km/s. Reactive tiles cut the jet, slat cages catch the warhead, tandem warheads beat both.</p>
     <p><b>The 3D view.</b> The physics runs in the plane of the shot; the cutaway shows that exact slice. Fragments and pellets spread out of it for the picture.</p>
-    <p><b>The laser.</b> Turn on Laser and hold on anything to heat it up or cool it down. Metal glows red, then orange, then white, and melts through when you hold long enough. Wood, plastic and the leaves catch fire. Cool it and it frosts over, down to a few kelvin. Hover anything to read its temperature.</p>
+    <p><b>The laser.</b> It is a temperature tool, not a weapon: it makes a spot as hot or as cold as you set, and never explodes anything. Turn on Laser, set the Temp slider (from 0 K up to 10 trillion K) and hold the beam on anything; it drives that spot to your temperature over a few seconds, and it then cools or warms back on its own. Metal glows, melts into a pool that drips, boils off as vapour, and freezes into slag. Wood, plastic and the leaves char and burn. Cold frosts things over. Nothing real reaches exactly 0 K (the third law of thermodynamics); labs get to billionths of a kelvin. Hover anything to read its temperature.</p>
     <p class="dim">Numbers are tuned against published test results: armour ratings, gel and water depths, concrete penetration. It is a model, not a ballistics lab.</p>
     <button class="btn" id="aboutClose" type="button">Got it</button>
   </div>

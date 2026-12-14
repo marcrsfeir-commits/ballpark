@@ -16,15 +16,15 @@ export const LASER_GLSL = `
 uniform vec4 uLs[${NL}]; uniform vec4 uLk[${NL}]; uniform int uNL;
 // w: how much the laser spots set the temperature here, T: theirs, P: the hottest they ever got here
 void bLas(vec3 p, out float w, out float T, out float P) {
-  w = 0.0; T = 293.0; P = 293.0; float sw = 0.0, st = 0.0;
+  w = 0.0; T = 293.0; P = 293.0; float cb = 0.0;
   for (int i = 0; i < ${NL}; i++) {
     if (i >= uNL) break;
     float r = uLs[i].w; vec3 q = p - uLs[i].xyz; float d2 = dot(q, q);
     if (d2 >= r * r) continue;
     float f = 1.0 - sqrt(d2) / r; f = f * f * (3.0 - 2.0 * f);
-    w = max(w, f); sw += f; st += f * uLk[i].x; P = max(P, 293.0 + (uLk[i].y - 293.0) * f);
+    w = max(w, f); float c = (uLk[i].x - 293.0) * f; if (abs(c) > abs(cb)) cb = c; P = max(P, 293.0 + (uLk[i].y - 293.0) * f);
   }
-  if (sw > 0.0) T = st / sw;
+  if (w > 0.0) T = 293.0 + cb / w;
 }
 float bLHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float bLNoise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -37,6 +37,7 @@ vec3 bLGlowOf(float T) {
   c = mix(c, vec3(1.0, 0.55, 0.16), smoothstep(0.14, 0.42, t));
   c = mix(c, vec3(1.0, 0.86, 0.6), smoothstep(0.38, 0.78, t));
   c = mix(c, vec3(1.0, 0.97, 0.92), smoothstep(0.72, 1.0, t));
+  c = mix(c, vec3(0.72, 0.82, 1.0), smoothstep(6000.0, 40000.0, T));
   return c * min(pow((T - 650.0) / 650.0, 2.0) * 1.3, 9.0);
 }
 // the mark heat leaves, by material (2 metal, 1 burns, 0 other): temper colours, char, soot. rgb + strength
@@ -71,7 +72,7 @@ const BOIL = { alu: 2743, al5083: 2743, castal: 2743, mild: 3134, plate: 3134, h
 // scenery has no thickness of its own: thin sheets heat right through
 const THIN = { paper: 0.0012, linen: 0.001, cardboard: 0.004, glass: 0.008, rubber: 0.01, plastic: 0.004 };
 
-// o: { scene, camera, Phys, target(cx, cy), Tat, spark, puff, hurt, holesChanged, world() }
+// o: { scene, camera, Phys, target(cx, cy), Tat, spark, puff, drip({x,y,z,n,size,T,boil}), hurt, holesChanged, world() }
 export function makeLaser(o) {
   const { scene, camera, Phys } = o;
   let spots = [];
@@ -107,11 +108,12 @@ export function makeLaser(o) {
     if (spots.length >= NL * 2) {
       // forget the one closest to the room's temperature that left nothing behind
       let bi = -1, bs = Infinity;
-      spots.forEach((s, i) => { const sc = Math.abs(s.T - T0) + 0.2 * (s.Tp - T0) + (s.hole ? 1e5 : 0) + (s.fire > 0 ? 1e5 : 0); if (sc < bs) { bs = sc; bi = i; } });
+      spots.forEach((s, i) => { const sc = Math.max(Math.abs(s.T - T0), Math.abs(s.Tr - T0)) + 0.2 * (s.Tp - T0) + (s.hole ? 1e5 : 0) + (s.fire > 0 ? 1e5 : 0); if (sc < bs) { bs = sc; bi = i; } });
       spots.splice(bi, 1);
     }
-    const T = Math.max(4, tg.T || T0);
-    const s = { key: tg.key, kind: tg.kind, pos: tg.rest.clone(), pt: tg.pt.clone(), r, T, Tp: T, m: matOf(tg), tg, hole: null, V: 0, fire: 0, hl: 0, hot: 0, age: 0, lastHit: 0 };
+    const T = Number.isFinite(tg.T) ? Math.max(0, tg.T) : T0;
+    const pb = tg.part && tg.part.bbox, Rmax = pb ? Math.min(Math.max(pb[2] - pb[0], pb[3] - pb[1], tg.part.thick || 0, 0.05), 30) : 3;
+    const s = { key: tg.key, kind: tg.kind, pos: tg.rest.clone(), pt: tg.pt.clone(), r, T, Tp: T, m: matOf(tg), tg, hole: null, V: 0, Tr: T, R: Math.min(1.6 * r, Math.max(3 * r, 2)), Rcap: Math.max(3 * r, Math.min(tg.part ? Math.min(Rmax * 0.5, 2) : 1, Math.max(0.12, 8 * r))), on: 0, dripAcc: 0, drops: 0, Rmax, Vmax: tg.part ? 2 / 3 * Math.PI * Rmax ** 3 : Infinity, fire: 0, hl: 0, hot: 0, age: 0, lastHit: 0, dir: 1 };
     spots.push(s);
     return s;
   }
@@ -124,46 +126,104 @@ export function makeLaser(o) {
     }
     return best || newSpot(tg, r);
   }
-  // one spot over dt seconds with Pin watts going in (negative: taken out)
-  function heat(s, dt, Pin, clock) {
-    const m = s.m, r = s.r, thin = m.thick < r;
-    const C = m.rho * m.c * (thin ? Math.PI * r * r * m.thick : 2 / 3 * Math.PI * r * r * r);
-    const G = (thin ? 3 * Math.PI * m.k * m.thick : 2 * Math.PI * m.k * r) + 12 * Math.PI * r * r * (thin ? 2 : 1);
-    const A = Math.PI * r * r * (thin ? 2 : 1);
+  // implicit step of  C dT/dt = P - rad(T) - Gk (T - Tk) - Ga (T - T0): stable at any temperature (radiation grows as T^4),
+  // never below absolute zero. Newton from above the root on a convex function converges without overshoot.
+  function implicitT(T, h, P, C, Gk, Tk, Ga, A) {
+    const ea = 0.85 * SIGMA * A, K = C / h, T04 = T0 ** 4;
+    if (-K * T - ea * T04 - Gk * Tk - Ga * T0 - P >= 0) return 0;
+    const hiT = Math.max(T, T0, Tk), G = Gk + Ga;
+    let x = hiT + Math.max(P, 0) / K;
+    if (P > 0) x = Math.min(x, Math.max(hiT, (P / ea + T04) ** 0.25));
+    for (let i = 0; i < 240; i++) {
+      const g = K * (x - T) + ea * (x ** 4 - T04) + Gk * (x - Tk) + Ga * (x - T0) - P, d = K + 4 * ea * x ** 3 + G;
+      const nx = x - g / d;
+      if (!(nx >= 0) || !isFinite(nx)) return Math.max(0, isFinite(x) ? x : T);
+      if (Math.abs(nx - x) <= 1e-12 * x) return nx;
+      x = nx;
+    }
+    return x;
+  }
+  // the heated region of a spot (radius R): heat capacity, surface and conduction out into the cold bulk
+  function geom(m, R) {
+    const thin = m.thick < R, V = thin ? Math.PI * R * R * m.thick : 2 / 3 * Math.PI * R ** 3;
+    return { C: m.rho * m.c * V, A: 2 * Math.PI * R * R, G: thin ? 3 * Math.PI * m.k * m.thick : 2 * Math.PI * m.k * R };
+  }
+  // radius of the region whose heat capacity is Cneed
+  function radiusFor(m, Cneed) {
+    const V = Cneed / (m.rho * m.c), R = Math.cbrt(3 * V / (2 * Math.PI));
+    return R <= m.thick ? R : Math.sqrt(V / (Math.PI * m.thick));
+  }
+  const DROP_V = 1.4e-8; // one molten droplet (3 mm across)
+  // temperatures move in log steps so that 293 K to 1e12 K takes about as long as 293 K to 3000 K
+  const uOf = T => Math.log(1 + T / 10), TofU = u => 10 * (Math.exp(u) - 1);
+  function approach(T, Tt, h) {
+    const u = uOf(T), ut = uOf(Tt), sp = Math.min(Math.max(Math.abs(ut - u) / 2.5, 1.2), 12) * h;
+    return Math.abs(ut - u) <= sp ? Tt : TofU(u + Math.sign(ut - u) * sp);
+  }
+  // one spot over dt seconds. Tt: the temperature the beam is driving it to (null: the beam is elsewhere). The spot is a
+  // small core under the beam (T) in a bigger heated region (Tr, radius R) that spreads with time; the region is what
+  // stores the heat and what cools slowly into the cold bulk, so a spot stays hot for seconds to minutes after the beam
+  // leaves. Melting only comes from the heat the hot core pushes into the material.
+  function heat(s, dt, Tt, clock) {
+    const m = s.m, r = s.r, thin = m.thick < r, drv = Tt != null;
+    const Cc = m.rho * m.c * (thin ? Math.PI * r * r * m.thick : 2 / 3 * Math.PI * r * r * r);
+    const Gc = thin ? 3 * Math.PI * m.k * m.thick : 2 * Math.PI * m.k * r;
+    const Ga = 12 * Math.PI * r * r * (thin ? 2 : 1), A = Math.PI * r * r * (thin ? 2 : 1);
+    const alpha = m.k / (m.rho * m.c);
     // burning keeps itself going for a while: the wood or paper is the fuel
-    let P = Pin;
-    if (s.fire > 0) { P += Math.max(0, 1100 - s.T) * G * 1.2 + 40 * A * 1e3; s.fire -= dt; }
-    const n = Math.max(1, Math.min(40, Math.ceil(dt * G / Math.max(C, 1e-12) * 4)));
-    const h = dt / n;
+    let P = 0;
+    if (s.fire > 0 && !drv) { P = Math.max(0, 1100 - s.T) * (Gc + Ga) * 1.2 + 40 * A * 1e3; }
+    if (s.fire > 0) s.fire -= dt;
+    if (drv) { s.on += dt; if (Tt > s.T * 1.001 + 0.5) s.dir = 1; else if (Tt < s.T * 0.999 - 0.5) s.dir = -1; }
+    const n = drv ? 1 : Math.max(1, Math.min(40, Math.ceil(dt * (Gc + Ga) / Math.max(Cc, 1e-12) * 4)));
+    const h = dt / n, vapour = m.boil * 1.15, V0 = s.V;
     for (let i = 0; i < n; i++) {
-      const rad = 0.85 * SIGMA * (s.T ** 4 - T0 ** 4) * A;
-      let T = (s.T + h / C * (P - rad + G * T0)) / (1 + h * G / C);
-      if (!isFinite(T)) T = s.T;
-      // melting (or burning away): past the melting point most of what goes in melts more of it
-      const top = m.burn ? m.melt : m.melt;
-      if (T > top && (s.kind === 'part' || m.burn)) {
-        const ex = (T - Math.max(top, s.T)) * C;
-        if (ex > 0) {
-          const per = m.rho * (m.c * (top - T0) + (m.burn ? 2e6 : 3e5));
-          s.V += 0.8 * ex / per;
-          T = Math.max(top, s.T) + 0.2 * (T - Math.max(top, s.T));
-        }
+      let T = drv ? approach(s.T, Tt, h) : implicitT(s.T, h, P, Cc, Gc, s.Tr, Ga, A);
+      // what the hot core pushes into the material melts it (or burns it away); boiling strips it faster
+      if (drv && T > m.melt && (s.kind === 'part' || m.burn) && s.V < s.Vmax) {
+        const gas = T > vapour, push = 3 * Gc * (T - m.melt) + 0.3 * 0.85 * SIGMA * (T ** 4) * A;
+        const per = gas ? m.rho * (m.c * (m.boil - T0) + 6e6) : m.rho * (m.c * (m.melt - T0) + (m.burn ? 2e6 : 3e5));
+        s.V = Math.min(s.V + (gas ? 0.5 : 0.8) * h * push / per, s.Vmax);
       }
-      if (m.burn && T >= m.melt) { if (s.fire <= 0) s.fire = 6; T = Math.min(T, 1250); }
-      T = Math.min(Math.max(T, 4), m.boil * 1.15, 4e4);
-      s.T = T;
+      if (m.burn && T >= m.melt) { if (s.fire <= 0) s.fire = 6; if (!drv && T > 1250) T = 1250; }
+      s.T = isFinite(T) ? Math.max(T, 0) : s.T;
+      // the region: while the beam is on it is dragged along with the core; otherwise it gives its heat to the bulk, the
+      // air and as light (and takes it back, if cold)
+      const g = geom(m, s.R);
+      let Tr = implicitT(s.Tr, h, Gc * (s.T - s.Tr), g.C, g.G, T0, 10 * g.A, g.A);
+      if (!isFinite(Tr)) Tr = s.Tr;
+      if (drv) Tr = approach(Tr, s.T, h);
+      // it spreads: by diffusion while the beam is on, and by as much as the heat it holds needs (the same heat in more
+      // material is cooler). Spread conserves the energy.
+      let Rn = Math.max(s.R, Math.sqrt((1.6 * r) ** 2 + 4 * alpha * s.on));
+      if (drv) Rn = Math.max(Rn, 2.5 * r); else Rn = Math.max(Rn, radiusFor(m, Math.abs(g.C * (Tr - T0)) / (Tr >= T0 ? 1500 : 200)));
+      Rn = Math.min(Rn, s.Rcap);
+      if (Rn > s.R * 1.0002) { if (!drv) Tr = T0 + (Tr - T0) * g.C / geom(m, Rn).C; s.R = Rn; }
+      s.Tr = Tr;
     }
     if (s.T > s.Tp) s.Tp = s.T;
     s.age += dt;
-    // a part melted through: the crater is a real hole in it
+    // a part melted through: the crater is a real hole in it (it grows a step at a time, up to the part's own size)
     if (s.V > 0 && s.kind === 'part' && s.tg.part) {
-      const R = Math.min(Math.cbrt(3 * s.V / (2 * Math.PI)), 3);
+      const prev = s.hole ? s.hole.r : 0;
+      const R = Math.min(Math.cbrt(3 * s.V / (2 * Math.PI)), s.Rmax, Math.max(prev, 2e-4) * 1.3 + 0.002);
       if (!s.hole && R > 2e-4) {
         const p = s.tg.part, w = o.world();
         s.hole = { x: s.pos.x, y: s.pos.y, z: s.pos.z, r: R, t: -Infinity, shot: w ? w.shots : 0, kind: m.burn ? 'burn' : 'melt', laser: true };
         p.holes.push(s.hole); s.holeR0 = 0;
       }
-      if (s.hole) { s.hole.r = R; if (R > (s.holeR0 || 0) * 1.04 + 1e-4) { s.holeR0 = R; s.dirty = true; } }
+      if (s.hole) { s.hole.r = Math.max(R, s.hole.r); if (s.hole.r > (s.holeR0 || 0) * 1.04 + 1e-4) { s.holeR0 = s.hole.r; s.dirty = true; } }
+    }
+    // molten metal and rock: droplets run out of the pool and fall (more the more melted); above the boiling point it
+    // leaves as vapour instead
+    if (s.kind === 'part' && !m.burn && s.T > m.melt && o.drip) {
+      const gas = s.T > m.boil;
+      s.dripAcc += (s.V - V0) * (gas ? 0.15 : 0.7) / DROP_V + (gas ? 0 : dt * 5 * Math.min(1, r / 0.01));
+      const k = Math.min(Math.floor(s.dripAcc), 6);
+      if (k >= 1) {
+        s.dripAcc -= Math.floor(s.dripAcc); s.drops += k;
+        o.drip({ x: s.pt.x, y: s.pt.y, z: s.pt.z, n: k, size: Math.min(Math.max(r * 0.2, 0.0025), 0.02), T: s.T, boil: m.boil });
+      } else if (s.dripAcc > 50) s.dripAcc = 0;
     }
     // a person's skin: burns get worse with the heat
     if (s.kind === 'person' && s.tg.grp != null) {
@@ -171,12 +231,12 @@ export function makeLaser(o) {
       const lvl = s.hot > 2 ? 4 : s.T >= 470 ? 3 : s.T >= 373 ? 2 : s.T >= 330 ? 1 : 0;
       if (lvl > s.hl) { s.hl = lvl; o.hurt(s.tg.grp, lvl, s.tg.zone ? { [s.tg.zone]: lvl } : null); }
     }
-    if (Pin) s.lastHit = clock;
+    if (drv) s.lastHit = clock;
   }
 
   let clock = 0, lastRefresh = 0, fxT = 0;
   const cur = { tg: null, s: null };
-  // beam: { on, cx, cy, mode: 1 heat / -1 cool, P watts, w metres }
+  // beam: { on, cx, cy, Tt: the temperature (K) it drives what it touches to, w metres }
   function step(dt, b) {
     clock += dt;
     let hitInfo = null;
@@ -187,40 +247,52 @@ export function makeLaser(o) {
       let s = null;
       if (t && t.tg) {
         s = spotFor(Object.assign({}, t.tg, { pt: t.pt, T: t.T }), r);
-        heat(s, dt, b.mode * b.P * (b.mode > 0 ? s.m.abs : 0.9), clock);
+        s.pt.copy(t.pt);
+        heat(s, dt, b.Tt, clock);
         hitInfo = s;
       }
       cur.s = s;
       drawBeam(t ? t.pt : null, b, s, dt);
     } else { beam.visible = false; cur.s = null; }
     // everything else cools back (or warms back) towards the room
-    for (const s of spots) if (s !== cur.s) heat(s, dt, 0, clock);
+    for (const s of spots) if (s !== cur.s) heat(s, dt, null, clock);
     // a hole that grew: the parts (and the physics) have to know
     if (spots.some(s => s.dirty) && clock - lastRefresh > 0.08) { for (const s of spots) s.dirty = false; lastRefresh = clock; o.holesChanged(); }
     upload();
-    return { busy: (b && b.on) || spots.some(s => Math.abs(s.T - T0) > 2 || s.fire > 0), spot: hitInfo };
+    return { busy: (b && b.on) || spots.some(s => Math.abs(s.T - T0) > 2 || Math.abs(s.Tr - T0) > 2 || s.fire > 0), spot: hitInfo };
   }
+  // each spot is drawn as its heated region and, while the core is clearly hotter (or colder), a small core on top
   function upload() {
-    const L = spots.slice().sort((a, b) => score(b) - score(a)).slice(0, NL);
+    const L = spots.slice().sort((a, b) => score(b) - score(a));
     const U = LASER_U;
-    L.forEach((s, i) => {
-      const rr = Math.max(s.r * 1.15, s.hole ? s.hole.r * 1.4 : 0);
-      U.uLs.value[i].set(s.pos.x, s.pos.y, s.pos.z, rr); U.uLk.value[i].set(s.T, s.Tp, 0, 0);
-    });
-    U.uNL.value = L.length;
+    let k = 0; upE = [];
+    for (const s of L) {
+      if (k >= NL) break;
+      // at least as deep as the part is thick (the crater wall is far from the surface point), at least the crater
+      const tk = s.tg.part && isFinite(s.m.thick) ? Math.min(s.m.thick, 0.3) * 1.1 : 0, hr = Math.max(s.hole ? s.hole.r * 1.4 : 0, tk);
+      const ent = (rr, T) => {
+        if (k >= NL) return;
+        // the shader works in float32: past 1e7 K it is white anyway, and sums of 1e12 would overflow
+        U.uLs.value[k].set(s.pos.x, s.pos.y, s.pos.z, rr); U.uLk.value[k].set(Math.min(T, 1e7), Math.min(s.Tp, 1e7), 0, 0);
+        upE.push({ x: s.pos.x, y: s.pos.y, z: s.pos.z, r: rr, T }); k++;
+      };
+      ent(Math.max(s.R * 1.15, hr), s.Tr);
+      if (Math.abs(s.T - s.Tr) > 120) ent(Math.max(s.r * 1.15, hr), s.T);
+    }
+    U.uNL.value = k;
   }
-  const score = s => Math.abs(s.T - T0) + 0.3 * (s.Tp - T0) + (s.hole ? 500 : 0);
+  let upE = [];
+  const score = s => Math.max(Math.abs(s.T - T0), Math.abs(s.Tr - T0)) + 0.3 * (s.Tp - T0) + (s.hole ? 500 : 0);
   // temperature at a point, given what is there without the laser (Tb): the same mix the shaders draw
   function Tat(p, Tb) {
-    let w = 0, sw = 0, st = 0;
-    const U = LASER_U, n = U.uNL.value;
-    for (let i = 0; i < n; i++) {
-      const q = U.uLs.value[i], r = q.w, d = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
-      if (d >= r) continue;
-      let f = 1 - d / r; f = f * f * (3 - 2 * f);
-      w = Math.max(w, f); sw += f; st += f * U.uLk.value[i].x;
+    let best = 0;
+    for (const q of upE) {
+      const d = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+      if (d >= q.r) continue;
+      let f = 1 - d / q.r; f = f * f * (3 - 2 * f);
+      const c = (q.T - Tb) * f; if (Math.abs(c) > Math.abs(best)) best = c;
     }
-    return sw > 0 ? Tb + (st / sw - Tb) * w : Tb;
+    return Math.max(0, Tb + best);
   }
   function drawBeam(pt, b, s, dt) {
     const camPos = camera.position;
@@ -230,7 +302,7 @@ export function makeLaser(o) {
     const org = V1.set(0.78, -0.82, 0.5).unproject(camera).sub(camPos).normalize().multiplyScalar(Math.max(d * 0.25, camera.near * 4)).add(camPos);
     const dir = end.clone().sub(org), len = dir.length(); if (len < 1e-9) { beam.visible = false; return; }
     dir.divideScalar(len);
-    const heatMode = b.mode > 0, lg = Math.log10(Math.max(b.P, 1));
+    const heatMode = s ? s.dir > 0 : b.Tt > T0, lg = Math.min(Math.log10(Math.max(b.Tt, 10)) + 1, 14);
     const col = heatMode ? new THREE.Color(1, 0.3 + 0.05 * lg, 0.12) : new THREE.Color(0.45, 0.85, 1);
     const rc = Math.max(b.w / 2, d * 0.0011) * (0.8 + 0.08 * lg);
     for (const m of [core, glow]) { m.position.copy(org).addScaledVector(dir, len / 2); m.quaternion.setFromUnitVectors(UP, dir); }
@@ -250,6 +322,8 @@ export function makeLaser(o) {
       if (heatMode && s.T >= m.melt * 0.95 && !m.burn) o.spark(end.x, end.y, end.z, n.x, n.y, 3 + Math.round(lg), 1.3, S * 6);
       if (s.fire > 0 || (m.burn && s.T > 480)) o.puff(end.x, end.y, end.z, s.fire > 0 ? '#3a3632' : '#77706a', S * 1.5, { max: 1.6, op: 0.4 });
       if (s.fire > 0) o.puff(end.x, end.y + S * 0.5, end.z, null, S * 1.2, { fire: true, max: 0.35, op: 0.8 });
+      // boiling off: metal vapour, bright where it leaves and dull grey as it cools
+      if (heatMode && !m.burn && s.kind === 'part' && s.T > m.boil) { o.puff(end.x, end.y, end.z, null, S * 1.3, { fire: true, max: 0.45, op: 0.85 }); o.puff(end.x, end.y + S * 0.4, end.z, '#b9b2a8', S * 1.8, { max: 1.5, op: 0.35 }); }
       if (!heatMode && s.T < 250) o.puff(end.x, end.y - S * 0.3, end.z, '#eef6ff', S * 1.4, { max: 1.4, op: 0.3 });
     }
   }

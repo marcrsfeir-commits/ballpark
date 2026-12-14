@@ -313,7 +313,7 @@ function presetDef(def, ed) {
 
 // ------------------------------------------------------------------ state
 // the laser's state (its code is at the end of the file)
-const LZ = { on: false, mode: 1, P: 1e4, w: 0.02, beam: false, key: false, cx: 0, cy: 0, pid: null, touches: 0, snd: null };
+const LZ = { on: false, mode: 1, T: 3000, w: 0.02, beam: false, key: false, cx: 0, cy: 0, pid: null, touches: 0, snd: null };
 let lasBusy = false;
 const st = {
   mode: 'sandbox', src: 'bench', preset: null, map: null, world: null, rawIdx: null, edits: {},
@@ -736,7 +736,7 @@ function updateAim() {
   if (!st.world) return;
   aimInfo = firstSolid();
   // mid-round the aim stays up (the next shot can go in while this one plays), except in the bullet's own camera
-  if (V) V.setAim(st.play && (st.mode !== 'sandbox' || st.bcam) || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit, noLine: st.bcam, ammo: st.ammo });
+  if (V) V.setAim(st.mode === 'sandbox' && !st.bcam || st.play && (st.mode !== 'sandbox' || st.bcam) || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit, noLine: st.bcam, ammo: st.ammo });
   if (V && st.bcam && !st.play) { const k = bcamKey(); if (k !== bcamK) { bcamK = k; bcamPreview(); } }
   hud(); kick();
 }
@@ -1063,11 +1063,12 @@ function fireNow(onDone) {
   const R0 = st.round;
   if (R0 && R0.at != null) branchHere(R0);
   const a = prep(), z = st.aimZ, snap = worldSnap();
-  if (V.weaponFire) V.weaponFire();
+  const ray = ammoRay; ammoRay = null;
+  if (V.weaponFire && !ray) V.weaponFire();
   const saved = prepZ(z, a.d || 0.01);
   let res;
   try { res = Phys.fire(st.world, a, { x: st.aim[0], y: st.aim[1], angle: st.aim[2], range: a.fixed ? 0 : st.range, z }); }
-  finally { const fresh = unprepZ(saved); if (res) tagShot(res, z, fresh); }
+  finally { const fresh = unprepZ(saved); if (res) { if (ray) rayStart(res, ray); tagShot(res, z, fresh); if (ray) rayZ(res, ray); } }
   st.res = res; st.lastRes = res;
   addShot(res, onDone, snap);
   if (st.mode === 'sandbox') {
@@ -1080,6 +1081,56 @@ function fireNow(onDone) {
   }
 }
 const MAX_SHOTS = 12;
+// click / tap / Enter / F: a round leaves the camera along the ray through that spot (the middle of the view for the
+// keys) and goes into the same world; the damage stays until Repair. If this playback already holds the most it can,
+// it is run out and the shot goes in straight after, so no click is lost.
+let queuedFire = null, ammoRay = null;
+const RAY_SLOPE = 3.8; // steepest the line may climb out of the section plane (depth per unit along it): about 75 degrees off it
+function shoot(ray) {
+  if (!V || st.mode !== 'sandbox') return;
+  ray = ray || V.shootRay(null); if (!ray) return;
+  const p = st.play;
+  if (p && p.at == null && p.shots.length >= MAX_SHOTS) { queuedFire = ray; skipPlay(); return; }
+  aimFromRay(ray);
+  fireNow();
+}
+// the section shot that goes with a camera ray: depth = where it lands, angle = the ray seen from the side, aimed so the line
+// runs through the point it hit (or through where it crosses the view if that point is outside it)
+function aimFromRay(r) {
+  const [px, py, pz] = r.p, [dx, dy, dz] = r.d, proj = Math.hypot(dx, dy), Vw = st.map.view, zr = zRange();
+  const ux = proj > 1e-6 ? dx / proj : 1, uy = proj > 1e-6 ? dy / proj : 0;
+  let ax = px, ay = py;
+  if (!(px >= Vw[0] && px <= Vw[2] && py >= Vw[1] && py <= Vw[3]) && proj > 1e-6) {
+    let t0 = -Infinity, t1 = Infinity;
+    const slab = (o, d, lo, hi) => { if (Math.abs(d) < 1e-12) { if (o < lo || o > hi) t1 = -Infinity; return; } let a = (lo - o) / d, b = (hi - o) / d; if (a > b) [a, b] = [b, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, b); };
+    slab(px, ux, Vw[0], Vw[2]); slab(py, uy, Vw[1], Vw[3]);
+    if (t0 <= t1) { const t = clamp(0, t0, t1); ax = px + ux * t; ay = py + uy * t; }
+  }
+  st.aim[0] = clamp(ax, Vw[0], Vw[2]); st.aim[1] = clamp(ay, Vw[1], Vw[3]);
+  if (proj > 1e-6) st.aim[2] = Math.atan2(dy, dx) * 180 / Math.PI;
+  st.aimZ = clamp(pz, -zr, zr);
+  ammoRay = { o: r.o, d: r.d, p: [px, py, st.aimZ], ux, uy, slope: clamp(proj > 1e-6 ? dz / proj : 0, -RAY_SLOPE, RAY_SLOPE) };
+  aimMoved();
+}
+// the round's flight starts at the camera: a short straight run from just in front of it to where the section's own path
+// begins (when that begins in front of the camera), so the tracer is seen leaving the viewer
+function rayStart(res, ray) {
+  const main = res.tracks.find(t => t.role === 'main'); if (!main || main.pts.length < 2) return;
+  const p0 = main.pts[0], k = V.S * 0.05, mx = ray.o[0] + ray.d[0] * k, my = ray.o[1] + ray.d[1] * k;
+  const dxs = p0.x - mx, dys = p0.y - my, len = Math.hypot(dxs, dys);
+  if (!(len > V.S * 1e-3) || dxs * ray.ux + dys * ray.uy <= 0) return;
+  const v0 = Math.max(p0.v, 1), a = Math.atan2(dys, dxs), add = [];
+  for (let i = 0; i < 4; i++) { const f = i / 4; add.push(Object.assign({}, p0, { x: mx + dxs * f, y: my + dys * f, t: p0.t - len * (1 - f) / v0, a })); }
+  main.pts.unshift(...add);
+}
+// and its depth runs along the ray, so what the round passes in front of or behind in 3D is what it passes
+function rayZ(res, ray) {
+  for (const tr of res.tracks) {
+    if (!(tr.role === 'main' || tr.role === 'jet' || tr.role === 'pellet') || !tr._cum || !tr.pts.length) continue;
+    const i = nearestIdx(tr, ray.p[0], ray.p[1])[0];
+    tr._z0 = ray.p[2] - ray.slope * tr._cum[i]; tr._zs = ray.slope + (tr.role === 'pellet' ? tr._zs : 0);
+  }
+}
 // what a shot needs to be played: its events (local times), where it hits, the paths drawn behind it
 function prepShot(res) {
   const extra = [];
@@ -1171,6 +1222,8 @@ function addShot(res, onDone, snap) {
   st.play = R;
   clk.t0 = R.tHit; clk.t = R.t; TC.paused = false;
   V.resetFollow(); V.setLive(true);
+  // sandbox shots come from the camera: it stays where the player put it, so the next click aims from the same place
+  if (st.mode === 'sandbox' && !st.bcam) V.holdCam();
   if (st.bcam) {
     // the run-up to the hit, slowed to a few seconds whatever the speed, so the target comes at you
     const mt = res.tracks.find(t => t.role === 'main') || res.tracks.find(t => t.role === 'pellet');
@@ -1337,7 +1390,7 @@ function handleEvent(e, res) {
     case 'heat': V.puff(e.x, e.y, z, '#ffffff', V.S * 0.06, { fire: true, max: 0.35, op: 1, rise: 0 }); V.spark(e.x, e.y, z, dx, dy, 18, 0.5); sndBoom(0.5); break;
     case 'shatter': case 'breakup': V.spark(e.x, e.y, z, dx, dy, 20, 0.9); break;
     case 'caught': V.spark(e.x, e.y, z, -dx, -dy, 16, 1.2); sndImpact('metal', 1e5); break;
-    case 'goal': $('stage').classList.remove('hit'); void $('stage').offsetWidth; $('stage').classList.add('hit'); break;
+    case 'goal': if (st.mode === 'sandbox') break; $('stage').classList.remove('hit'); void $('stage').offsetWidth; $('stage').classList.add('hit'); break;
   }
 }
 let raf = 0, lastNow = 0, lastBusy = false;
@@ -1461,10 +1514,11 @@ function endPlay() {
   const res = p.shots[p.shots.length - 1].res;
   refresh(); V.setLive(false);
   finishPaths(p);
-  showPop(res);
+  if (st.mode !== 'sandbox') showPop(res);   // the sandbox has no banner: you see what happened
   if (res.goalHit) sndGoal(); else sndHeld();
   if (st.mode === 'sandbox') showResults(res);
   setButtons();
+  if (queuedFire) { const q = queuedFire; queuedFire = null; setTimeout(() => shoot(q), 0); }
   if (p.onDone) p.onDone(res);
   $('gl').setAttribute('aria-label', `${res.verdict.title}. ${res.verdict.detail}`);
 }
@@ -1684,7 +1738,7 @@ function repair() {
   if (st.play) return;
   Phys.resetDamage(st.world);
   for (const p of st.world.parts) { p.dents = []; p.petals = []; }
-  st.lastRes = null; st.round = null; limitTok++;
+  st.lastRes = null; st.round = null; limitTok++; queuedFire = null;
   if (V) { V.damageReset(); V.clearPaths(); V.clearFx(); V.peopleReset(); }
   $('results').hidden = true; setButtons(); refresh();
 }
@@ -1781,22 +1835,25 @@ gl.addEventListener('pointerup', e => {
   const d = downAt; downAt = null;
   if (!d || !V || st.mode !== 'sandbox' || st.play && st.bcam) return;
   if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500 || PR.on && PR.touch) return;
-  const h = V.pick(e.clientX, e.clientY);
-  if (!h) return;
-  const Vw = st.map.view, zr = zRange();
-  st.aim[0] = clamp(h.x, Vw[0], Vw[2]); st.aim[1] = clamp(h.y, Vw[1], Vw[3]); st.aimZ = clamp(h.z, -zr, zr);
-  sndClick(); aimMoved();
-  const tip = $('stageTip'); tip.textContent = `Aim: ${aimInfo && aimInfo.part ? aimInfo.part.label : 'open air'}`; tip.classList.remove('gone');
-  clearTimeout(tipT); tipT = setTimeout(() => tip.classList.add('gone'), 2200);
+  shoot(V.shootRay(e.clientX, e.clientY));
 });
 let tipT = 0;
 // the probe: what is at the exact point under the mouse (or a finger held still on the range): its name, temperature
 // and state, kept up to date as it heats, melts or flies (a few times a second while the pointer stays there)
 const probeEl = $('probe');
 const PR = { on: false, x: 0, y: 0, touch: false, last: 0, raf: 0, hold: 0, hide: 0, key: '', moved: false };
+// kelvin at any size: 0 K (absolute zero), 4,200 K, 3.5 million K, 1.2 trillion K, 4.0e15 K
+function fmtK(T) {
+  if (!(T > 0)) return '0 K (absolute zero)';
+  if (T >= 1e15) return T.toExponential(1).replace('e+', 'e') + ' K';
+  for (const [v, n] of [[1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million']]) if (T >= v) return (T / v).toFixed(1) + ' ' + n + ' K';
+  return (T < 10 ? T.toFixed(2).replace(/0+$/, '').replace(/\.$/, '') : Math.round(T).toLocaleString('en-US')) + ' K';
+}
 function probeFmt(r) {
-  const c = Math.round(r.T - 273.15), k = Math.round(r.T);
-  return { t: `${c.toLocaleString('en-US')} °C <small>${k.toLocaleString('en-US')} K</small>`, cls: r.T >= 798 ? 'hot' : r.T >= 333 ? 'warm' : '' };
+  const cls = r.T >= 798 ? 'hot' : r.T >= 333 ? 'warm' : '';
+  if (r.T >= 1e6) return { t: fmtK(r.T), cls };
+  const c = Math.round(r.T - 273.15);
+  return { t: `${c.toLocaleString('en-US')} °C <small>${fmtK(r.T)}</small>`, cls };
 }
 function probeDraw() {
   if (!PR.on || !V) return;
@@ -1942,12 +1999,13 @@ document.addEventListener('keydown', e => {
     if (tag === 'BUTTON' || tag === 'SUMMARY') return;
     e.preventDefault();
     if (LZ.on && e.key === ' ') { if (!e.repeat && !LZ.beam) lasKeyStart(); return; }
-    if (st.mode === 'sandbox') fireNow(); else if (st.play) skipPlay();
+    if (st.mode === 'sandbox') shoot(); else if (st.play) skipPlay();
     return;
   }
   const k = e.key.toLowerCase();
+  if (k === 'f') { if (st.mode === 'sandbox' && !LZ.on && !e.repeat) shoot(); return; }
   if (k === 'h') { if (st.mode === 'sandbox') setLaser(!LZ.on); return; }
-  if (k === 'x' && LZ.on) { setLasMode(-LZ.mode); return; }
+  if (k === 'x' && LZ.on) { lasFlip(); return; }
   if (k === 'c') { toggleCut(); return; }
   if (k === 'n') { if (!$('dioBtn').hidden && !$('dioBtn').disabled) toggleDress(); return; }
   if (k === 'b') { toggleBcam(); return; }
@@ -2141,7 +2199,7 @@ bootSandbox();
 setTimeout(() => $('stageTip').classList.add('gone'), 5000);
 // test hook (headless checks)
 self.__breach = {
-  st, MAPS, AMMO, STACKS, fire: () => fireNow(), skip: skipPlay, setPreset, setBench, setAmmo, enterDaily, enterSandbox, repair, toggleCut, setView,
+  st, MAPS, AMMO, STACKS, fire: () => fireNow(), shootAt: (x, y) => shoot(V.shootRay(x, y)), skip: skipPlay, setPreset, setBench, setAmmo, enterDaily, enterSandbox, repair, toggleCut, setView,
   setTC, busy: () => !!st.play, verdict: () => st.lastRes && st.lastRes.verdict, view: V,
   aimAt: (y, z) => { st.aim[1] = y; st.aimZ = z; aimMoved(); },
   setSpeed, timeRun, replay, round: () => st.round,
@@ -2149,23 +2207,21 @@ self.__breach = {
 };
 
 // ---------- the laser: hold on anything to heat it up or cool it down
-const lasP = v => Math.pow(10, 9 * v / 1000);
+// the target slider: 0 K (absolute zero) at the bottom, then 1 K up to 1e13 K on a log scale; room temperature has a notch
+const lasT = v => { v = +v; if (v <= 0) return 0; if (Math.abs(v - 202) <= 5) return 293; return v < 15 ? v / 15 : Math.pow(10, (v - 15) * 13 / 985); };
 const lasW = v => 0.001 * Math.pow(500, v / 1000);
-function fmtW(P) { const u = [[1e9, 'GW'], [1e6, 'MW'], [1e3, 'kW'], [1, 'W']].find(q => P >= q[0]) || [1, 'W']; const x = P / u[0]; return (x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(1).replace(/\.0$/, '') : x.toFixed(2).replace(/0$/, '').replace(/\.0$/, '')) + ' ' + u[1]; }
 function lasLen(m) { return m >= 0.1 ? Math.round(m * 100) + ' cm' : m >= 0.01 ? (m * 100).toFixed(1).replace(/\.0$/, '') + ' cm' : (m * 1000).toFixed(1).replace(/\.0$/, '') + ' mm'; }
 function lasSync() {
-  LZ.P = lasP(+$('lasPow').value); LZ.w = lasW(+$('lasW').value);
-  $('lasPowV').textContent = fmtW(LZ.P); $('lasWV').textContent = lasLen(LZ.w);
-  const I = LZ.P / (Math.PI * (LZ.w / 2) ** 2) / 1e4;
-  $('lasI').textContent = (LZ.mode > 0 ? 'Heating' : 'Cooling') + ' at ' + fmtW(I).replace(/ (\w+)$/, ' $1/cm\u00b2');
-}
-function setLasMode(m) {
-  LZ.mode = m > 0 ? 1 : -1;
-  $('lasHeat').classList.toggle('on', LZ.mode > 0); $('lasHeat').setAttribute('aria-pressed', LZ.mode > 0);
-  $('lasCool').classList.toggle('on', LZ.mode < 0); $('lasCool').setAttribute('aria-pressed', LZ.mode < 0);
+  LZ.T = lasT($('lasTemp').value); LZ.w = lasW(+$('lasW').value);
+  LZ.mode = LZ.T >= 293 ? 1 : -1;
+  const room = Math.abs(LZ.T - 293) < 1;
+  $('lasTempV').textContent = fmtK(LZ.T).replace(' (absolute zero)', '') + (LZ.T <= 0 ? ' (abs. zero)' : '');
+  $('lasWV').textContent = lasLen(LZ.w);
   $('lasPanel').classList.toggle('cool', LZ.mode < 0);
-  lasSync();
+  $('lasI').textContent = LZ.T <= 0 ? 'Cools what it touches to absolute zero' : room ? 'Brings what it touches back to room temperature' : (LZ.mode > 0 ? 'Heats' : 'Cools') + ' what it touches to ' + fmtK(LZ.T);
 }
+// X: jump the target between absolute zero and a glowing 3000 K
+function lasFlip() { $('lasTemp').value = LZ.T > 293 ? 0 : 278; lasSync(); }
 function setLaser(on) {
   LZ.on = !!(on && V && st.mode === 'sandbox');
   if (!LZ.on && LZ.beam) lasEnd();
@@ -2207,7 +2263,7 @@ function lasTick(dt) {
   if (!V || !V.laserStep) return;
   if (LZ.key) { lasKeyAim(); if (PR.on) { PR.x = LZ.cx; PR.y = LZ.cy; PR.moved = true; } }
   const r = gl.getBoundingClientRect();
-  const b = LZ.beam ? { on: true, cx: LZ.cx, cy: LZ.cy, ndcX: (LZ.cx - r.left) / r.width * 2 - 1, ndcY: -((LZ.cy - r.top) / r.height) * 2 + 1, mode: LZ.mode, P: LZ.P, w: LZ.w } : null;
+  const b = LZ.beam ? { on: true, cx: LZ.cx, cy: LZ.cy, ndcX: (LZ.cx - r.left) / r.width * 2 - 1, ndcY: -((LZ.cy - r.top) / r.height) * 2 + 1, Tt: LZ.T, w: LZ.w } : null;
   const res = V.laserStep(dt, b);
   lasBusy = res.busy;
   if (res.holes) { capKey = ''; if (!st.play) refresh(); }
@@ -2236,7 +2292,7 @@ function lasStop() {
 }
 function lasSound(sp) {
   const s = LZ.snd; if (!s || !AC) return;
-  const t = AC.currentTime, lg = Math.log10(Math.max(LZ.P, 1));
+  const t = AC.currentTime, lg = Math.min(Math.log10(Math.max(LZ.T, 10)) + 1, 14);
   s.o1.frequency.setTargetAtTime(LZ.mode > 0 ? 55 + 9 * lg : 110 + 14 * lg, t, 0.05);
   s.o2.frequency.setTargetAtTime(LZ.mode > 0 ? 220 + 40 * lg : 900 + 60 * lg, t, 0.05);
   let nz = LZ.mode > 0 ? 0.03 : 0.12;
@@ -2244,7 +2300,5 @@ function lasSound(sp) {
   s.ng.gain.setTargetAtTime(nz, t, 0.06); s.nf.frequency.setTargetAtTime(LZ.mode > 0 ? 2400 : 6500, t, 0.1);
 }
 $('lasBtn').onclick = () => setLaser(!LZ.on);
-$('lasHeat').onclick = () => setLasMode(1);
-$('lasCool').onclick = () => setLasMode(-1);
-$('lasPow').addEventListener('input', lasSync); $('lasW').addEventListener('input', lasSync);
+$('lasTemp').addEventListener('input', lasSync); $('lasW').addEventListener('input', lasSync);
 lasSync();

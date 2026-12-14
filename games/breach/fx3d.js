@@ -247,7 +247,12 @@ export function makeFx(o) {
   }
   // every piece of this stretch of time (CH), the ones still moving step at the live edge and write their path into
   // c.tp (x, y, z, spin angle per recorded frame, from frame c.f0); replay reads it back
-  let CH = [], chDirty = false;
+  let CH = [], chDirty = false, chWait = false, chMov = false, quietFx = false;
+  // rubble does not stay forever: a piece at rest shrinks away 8 s (view time) after it stopped, and any piece goes
+  // 25 s after it was made. These are functions of view time, so a rewind past the moment brings the piece back.
+  const CH_REST = 8, CH_LIFE = 25, CH_SHRINK = 0.6;
+  const goesAt = c => Math.min(c.restV != null ? c.restV + CH_REST : Infinity, c.cb + CH_LIFE);
+  const shrinkOf = (c, cV) => { const g = goesAt(c); return cV <= g ? 1 : Math.max(0, 1 - (cV - g) / CH_SHRINK); };
   const CH_ARCH = CH_MAX * 3;
   const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s4 = new V3(), p4 = new V3(), dq = new THREE.Quaternion();
   const glowOf = (c, cV) => { if (!(c.glow0 > 0)) return 0; const g = c.glow0 * Math.exp(-Math.max(0, cV - c.cb) / (c.cool || 2.2)); return g > 0.004 ? g : 0; };
@@ -268,36 +273,45 @@ export function makeFx(o) {
     else c.s = Math.max(c.sx, c.sy, c.sz);
     c.v = (R() * VAR) | 0; c.life = 0; c.rest = false; c.drag = c.drag == null ? 0.25 : c.drag;
     c.ghost = env.solidAt(c.x, c.y, c.z);
-    c.glow0 = c.glow || 0; c.cb = env.cV || 0; c.f0 = FR; c.tp = null; c.tn = 0; c.goneF = null; c.restF = null;
+    c.glow0 = c.glow || 0; c.cb = env.cV || 0; c.f0 = FR; c.tp = null; c.tn = 0; c.goneF = null; c.restF = null; c.restV = null;
     CH.push(c); chDirty = true;
   }
   function stepChunks(dt) {
     const e = env, fl = e.floorOn ? e.floorY : -Infinity;
-    let moving = false;
+    let moving = false; chWait = false;
     for (let i = 0; i < CH.length; i++) {
       const c = CH[i];
-      if (c.rest || c.goneF != null) continue;
+      if (c.goneF != null) continue;
+      const k = shrinkOf(c, e.cV);
+      if (k < 1) { if (k <= 0) { c.goneF = FR; chDirty = true; continue; } moving = true; chDirty = true; }
+      else if (c.rest) chWait = true;
+      if (c.rest) continue;
       c.life += dt;
       moving = true; chDirty = true;
-      const d = Math.exp(-c.drag * dt);
-      c.vx *= d; c.vy *= d; c.vz *= d; c.vy -= c.g * dt;
-      const h = (c.flat ? Math.min(c.sx, c.sy, c.sz) : c.sy) * 0.55;
+      // fast pieces move in several short steps, so a thin wall is not jumped over
+      const nSub = Math.max(1, Math.min(16, Math.ceil(Math.hypot(c.vx, c.vy, c.vz) * dt / Math.max(e.S * 0.01, 1e-4)))), sdt = dt / nSub;
       let hit = false;
-      // move one axis at a time; a step into solid is undone and bounces
-      const nx = c.x + c.vx * dt;
-      if (!c.ghost && e.solidAt(nx, c.y, c.z)) { c.vx = -c.vx * 0.3; c.vy *= 0.8; c.vz *= 0.8; hit = true; } else c.x = nx;
-      const nz = c.z + c.vz * dt;
-      if (!c.ghost && e.solidAt(c.x, c.y, nz)) { c.vz = -c.vz * 0.3; c.vx *= 0.8; c.vy *= 0.8; hit = true; } else c.z = nz;
-      const ny = c.y + c.vy * dt;
-      let landed = false;
-      if (ny < fl + h) { landed = c.vy < 0; c.y = fl + h; }
-      else if (!c.ghost && e.solidAt(c.x, ny + (c.vy < 0 ? -h : h), c.z)) { if (c.vy < 0) landed = true; else { c.vy = -c.vy * 0.3; hit = true; } }
-      else c.y = ny;
-      if (landed) {
-        c.vy = -c.vy * 0.28; c.vx *= 0.6; c.vz *= 0.6; c.spin *= 0.55;
-        if (Math.abs(c.vy) < Math.max(0.02, 1.1 * Math.sqrt(c.g * c.sy + 1e-9)) && Math.hypot(c.vx, c.vz) < Math.max(0.03, 2 * Math.sqrt(c.g * c.sy + 1e-9))) { c.rest = true; c.restF = FR; c.vx = c.vy = c.vz = 0; }
+      for (let ss = 0; ss < nSub && !c.rest; ss++) {
+        const d = Math.exp(-c.drag * sdt);
+        c.vx *= d; c.vy *= d; c.vz *= d; c.vy -= c.g * sdt;
+        const h = (c.flat ? Math.min(c.sx, c.sy, c.sz) : c.sy) * 0.55;
+        // move one axis at a time; a step into solid is undone and bounces
+        const nx = c.x + c.vx * sdt;
+        if (!c.ghost && e.solidAt(nx, c.y, c.z)) { c.vx = -c.vx * 0.3; c.vy *= 0.8; c.vz *= 0.8; hit = true; } else c.x = nx;
+        const nz = c.z + c.vz * sdt;
+        if (!c.ghost && e.solidAt(c.x, c.y, nz)) { c.vz = -c.vz * 0.3; c.vx *= 0.8; c.vy *= 0.8; hit = true; } else c.z = nz;
+        const ny = c.y + c.vy * sdt;
+        let landed = false;
+        if (ny < fl + h) { landed = c.vy < 0; c.y = fl + h; }
+        else if (!c.ghost && e.solidAt(c.x, ny + (c.vy < 0 ? -h : h), c.z)) { if (c.vy < 0) landed = true; else { c.vy = -c.vy * 0.3; hit = true; } }
+        else c.y = ny;
+        if (landed) {
+          c.vy = -c.vy * 0.28; c.vx *= 0.6; c.vz *= 0.6; c.spin *= 0.55;
+          if (Math.abs(c.vy) < Math.max(0.02, 1.1 * Math.sqrt(c.g * c.sy + 1e-9)) && Math.hypot(c.vx, c.vz) < Math.max(0.03, 2 * Math.sqrt(c.g * c.sy + 1e-9))) { c.rest = true; c.restF = FR; c.restV = e.cV; c.vx = c.vy = c.vz = 0; }
+        }
+        if (hit) { c.spin *= 0.7; hit = false; }
+        if (c.ghost && !e.solidAt(c.x, c.y, c.z)) c.ghost = false;
       }
-      if (hit) c.spin *= 0.7;
       if (c.ghost && !e.solidAt(c.x, c.y, c.z)) c.ghost = false;
       c.th += c.spin * dt;
       // lost in the sky or in space: let it go after a while
@@ -305,8 +319,9 @@ export function makeFx(o) {
       const far = Math.abs(c.x - e.cx) > FRr || Math.abs(c.z) > FRr || c.y < e.floorY - e.S * 3 || c.y > e.floorY + FRr * 1.6;
       if (far || (!e.floorOn && c.life > 9)) c.goneF = FR + 1;
     }
-    for (const c of CH) if (c.glow0 > 0 && glowOf(c, e.cV) > 0) { moving = true; chDirty = true; break; }
-    return moving;
+    for (const c of CH) if (c.glow0 > 0 && c.goneF == null && glowOf(c, e.cV) > 0) { moving = true; chDirty = true; break; }
+    chMov = moving;
+    return moving || chWait;
   }
   // write this frame of every piece still on the move (after everything that can spawn one has run)
   function recChunks(f) {
@@ -325,6 +340,7 @@ export function makeFx(o) {
     for (let ci = CH.length - 1; ci >= 0; ci--) {
       const c = CH[ci];
       if (c.f0 > f || (c.goneF != null && c.goneF <= f)) continue;
+      if (shrinkOf(c, cV) <= 0) continue;
       const I = IM[c.v]; if (cnt[c.v] >= cap1) continue;
       const n = cnt[c.v]++;
       let x = c.x, y = c.y, z = c.z, th = c.th;
@@ -333,8 +349,9 @@ export function makeFx(o) {
         if (i >= c.tn - 1) { const j = (c.tn - 1) * 4; x = tp[j]; y = tp[j + 1]; z = tp[j + 2]; th = tp[j + 3]; }
         else { const j = i * 4, k = j + 4; x = tp[j] + (tp[k] - tp[j]) * a; y = tp[j + 1] + (tp[k + 1] - tp[j + 1]) * a; z = tp[j + 2] + (tp[k + 2] - tp[j + 2]) * a; th = tp[j + 3] + (tp[k + 3] - tp[j + 3]) * a; }
       }
+      const sk = shrinkOf(c, cV);
       dq.setFromAxisAngle(c.ax, th); q4.copy(c.q0).premultiply(dq);
-      m4.compose(p4.set(x, y, z), q4, s4.set(c.sx, c.sy, c.sz));
+      m4.compose(p4.set(x, y, z), q4, s4.set(c.sx * sk, c.sy * sk, c.sz * sk));
       I.m.setMatrixAt(n, m4); I.m.setColorAt(n, c.color); I.glow.array[n] = glowOf(c, cV);
     }
     for (let v = 0; v < VAR; v++) {
@@ -351,7 +368,7 @@ export function makeFx(o) {
       const n = Math.min(c.tn, f - c.f0 + 1); c.tn = n;
       const j = (n - 1) * 4, tp = c.tp;
       c.x = tp[j]; c.y = tp[j + 1]; c.z = tp[j + 2]; c.th = tp[j + 3];
-      if (c.restF != null && c.restF >= f) { c.rest = false; c.restF = null; }
+      if (c.restF != null && c.restF >= f) { c.rest = false; c.restF = null; c.restV = null; }
       if (!c.rest) {
         const dt = n >= 2 ? cvAt(c.f0 + n - 1) - cvAt(c.f0 + n - 2) : 0;
         if (dt > 1e-9) { const k = j - 4; c.vx = (tp[j] - tp[k]) / dt; c.vy = (tp[j + 1] - tp[k + 1]) / dt; c.vz = (tp[j + 2] - tp[k + 2]) / dt; c.spin = (tp[j + 3] - tp[k + 3]) / dt; }
@@ -964,10 +981,11 @@ void main() { vec3 V = normalize(cameraPosition - vWP); float mu = abs(dot(norma
     CUR = BL;
     if (BL.length) { for (const B of BL.slice()) if (blastStep(B, dS)) alive = true; blastLight(); }
     if (stepEmitters(dt)) alive = true;
-    if (stepChunks(dt)) alive = true;
+    const chA = stepChunks(dt);
     if (flash.intensity > 0.01) { flash.intensity *= Math.exp(-dt * 9); alive = true; } else flash.intensity = 0;
     if (draw(FR, 0, env.cV || 0, true)) alive = true;
-    return alive;
+    quietFx = chA && !chMov && !alive;
+    return alive || chA;
   }
   // after a live frame f (everything that could spawn has run): write the histories
   function record(f) { recChunks(f); recBlasts(f); recFlash(f); }
@@ -1000,6 +1018,6 @@ void main() { vec3 V = normalize(cameraPosition - vWP); float mu = abs(dot(norma
     RINGS = RINGS.filter(r => { if (cV - r.cb < r.dur) return true; fgroup.remove(r.m); r.m.material.dispose(); return false; });
   }
   function setFrame(f) { FR = f; }
-  const stats = () => ({ add: ADD.list.length, smoke: SMK.list.length, chunks: CH.length, resting: CH.filter(c => c.rest).length, glowing: CH.filter(c => glowOf(c, env.cV || 0) > 0.05).length, emitters: EMS.filter(m => m.life < m.dur && !m.dead).length, sparks: SPK.length, blasts: BL.length });
-  return { trail, bb, explode, ejecta, front, blasts: () => BL, shown: () => CUR, allBlasts: () => BA, puff, dust, molten, embers, spark, chunk, emitter, step, record, seek, truncate, prune, setFrame, clear, clearRubble, stats, rndDir, chunkCap: CH_MAX };
+  const stats = () => ({ add: ADD.list.length, smoke: SMK.list.length, chunks: CH.length, vis: CH.filter(c => c.goneF == null).length, resting: CH.filter(c => c.rest).length, glowing: CH.filter(c => glowOf(c, env.cV || 0) > 0.05).length, emitters: EMS.filter(m => m.life < m.dur && !m.dead).length, sparks: SPK.length, blasts: BL.length });
+  return { trail, bb, explode, ejecta, front, blasts: () => BL, shown: () => CUR, allBlasts: () => BA, puff, dust, molten, embers, spark, chunk, emitter, step, record, seek, truncate, prune, setFrame, clear, clearRubble, stats, quiet: () => quietFx, rndDir, chunkCap: CH_MAX };
 }

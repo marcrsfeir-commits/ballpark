@@ -23,6 +23,40 @@
   // above this an impact outruns every solid's sound speed many times over: the projectile turns to plasma on contact
   // and its kinetic energy goes off like an explosive charge (hypervelocity cratering), so it is modelled as one
   const HYPER = 10000, TNT_J = 4.184e6, HV0 = 2000, HV1 = 10000, HV_PLASMA = 7000;
+  // Relativistic kinetic energy, (gamma - 1) m c^2, written as m v^2 gamma^2 / (gamma + 1) so it stays exact at low speed
+  // (it equals 1/2 m v^2 when gamma = 1). Real physics ends at c; the game does not: gamma uses beta capped at 0.9999
+  // and above that the energy keeps growing with the square of the typed speed, so a faster shot is always a bigger one.
+  const C_LIGHT = 2.99792458e8, B_CAP = 0.9999, V_CAP = B_CAP * C_LIGHT, G_CAP = 1 / Math.sqrt(1 - B_CAP * B_CAP);
+  function keOf(m, v) {
+    if (!(v > 0)) return 0;
+    const b = Math.min(v / C_LIGHT, B_CAP), g = 1 / Math.sqrt(1 - b * b);
+    const vv = b * C_LIGHT;
+    let E = m * vv * vv * g * g / (g + 1);
+    if (v > V_CAP) E *= (v / V_CAP) * (v / V_CAP);
+    return E;
+  }
+  // the speed that carries kinetic energy E (inverse of keOf)
+  function vOfKE(m, E) {
+    if (!(E > 0)) return 0;
+    const x = E / (m * C_LIGHT * C_LIGHT);
+    const g = 1 + x, b = Math.sqrt(x * (x + 2)) / g;
+    if (b <= B_CAP) return b * C_LIGHT;
+    const Ecap = (G_CAP - 1) * m * C_LIGHT * C_LIGHT;
+    return V_CAP * Math.sqrt(E / Ecap);
+  }
+  const REL_V = 1e6; // under this the old Newtonian drag is kept untouched (gamma is 1.000005 there)
+  // drag over a stretch ds of air (rhoA kg/m3): returns the new speed and the energy shed. k = 1/2 rho Cd A / m.
+  function dragRel(m, v, k, ds) {
+    if (v < REL_V) { const v2 = v * Math.exp(-k * ds); return { v: v2, dE: keOf(m, v) - keOf(m, v2) }; }
+    const n = Math.min(400, Math.max(1, Math.ceil(k * ds / 0.02))), h = ds / n;
+    let E = keOf(m, v), E0 = E, vc = v;
+    for (let i = 0; i < n; i++) {
+      let v1 = vc;
+      for (let j = 0; j < 2; j++) { const vm = (vc + v1) / 2; v1 = vOfKE(m, Math.max(0, E - k * m * vm * vm * h)); }
+      E = keOf(m, v1); vc = v1;
+    }
+    return { v: vc, dE: E0 - E };
+  }
   function tnt(W) {
     if (W < 1) return Math.max(1, Math.round(W * 1000)) + ' g';
     if (W < 1000) return (W < 10 ? +W.toFixed(1) : Math.round(W)) + ' kg';
@@ -1159,7 +1193,7 @@
       expand: spec.expand || 1, tumble: spec.tumble || 0, tumbleAcc: 0, tumbled: false, sharp: spec.sharp || 0,
       fuze: spec.he ? (spec.he.fuze || 'impact') : null, firstContact: null, solidPath: 0, cdepth: 0,
       jet: spec.jet || null, coh: 0, alive: true, end: null, endPart: null, pts: [], layers: [], cur: null, slatS: 0,
-      v0: v, e0: 0.5 * spec.m * v * v, kE: 0,
+      v0: v, e0: keOf(spec.m, v), kE: 0,
     };
   }
 
@@ -1173,7 +1207,7 @@
     P.pts.push({ t: P.t, x: P.x, y: P.y, v: sp, D: P.D, L: P.L, m: P.m, tu: P.tumbled ? 1 : 0, a: Math.atan2(P.vy, P.vx) });
     const g = ctx.world.goal;
     if (g && !ctx.goalHit) {
-      const E = 0.5 * P.m * sp * sp;
+      const E = keOf(P.m, sp);
       if (P.x > g.x && P.x < g.x + g.w && P.y > g.y && P.y < g.y + g.h && (E > (g.minE || 5) || P.role === 'jet')) {
         ctx.goalHit = { t: P.t, role: P.role, v: sp, E, x: P.x, y: P.y };
         ctx.events.push({ t: P.t, type: 'goal', x: P.x, y: P.y });
@@ -1188,6 +1222,7 @@
     P.alive = false; P.end = why; P.endPart = part || (P.cur && P.cur.part) || null;
     closeLayer(P, why);
     if (why !== 'shatter') release(ctx, P, L); // a thin sheet's share rides on in the debris cloud (Whipple shield)
+    airRelease(P);
     flushRelease(ctx, P);
     rec(ctx, P, true);
   }
@@ -1208,7 +1243,7 @@
     if (!(W > 2e-4)) return; // under 0.2 g of TNT: a spark, nothing more
     const x1 = L.x1 != null ? L.x1 : P.x, y1 = L.y1 != null ? L.y1 : P.y;
     const len = Math.hypot(x1 - L.x0, y1 - L.y0);
-    (P.rel || (P.rel = [])).push({ x: (L.x0 + x1) / 2, y: (L.y0 + y1) / 2, t: L.t1 != null ? L.t1 : P.t, W, hot: L.vIn > 5000, tamped: len > 4 * L.D && len > 0.5 * Math.cbrt(W / 1600), v: L.vIn, part: L.part.i });
+    (P.rel || (P.rel = [])).push({ x: (L.x0 + x1) / 2, y: (L.y0 + y1) / 2, t: L.t1 != null ? L.t1 : P.t, W, Wa: 0, hot: L.vIn > 5000, tamped: len > 4 * L.D && len > 0.5 * Math.cbrt(W / 1600), v: L.vIn, part: L.part.i });
   }
   // energy one round let go close together (inside each other's fireball) goes off as one blast. They all go off once
   // every round of the shot has finished flying: the craters form after the rounds and their pieces arrive, so one
@@ -1223,13 +1258,14 @@
       if (c) {
         const W = c.W + r.W;
         c.x = (c.x * c.W + r.x * r.W) / W; c.y = (c.y * c.W + r.y * r.W) / W; c.W = W;
+        c.Wa = (c.Wa || 0) + (r.Wa || 0);
         c.hot = c.hot || r.hot; c.tamped = c.tamped || r.tamped; c.v = Math.max(c.v, r.v); c.t = Math.min(c.t, r.t);
       } else out.push(Object.assign({}, r));
     }
     for (const c of out) {
       ev(ctx, P, 'vapor', { x: c.x, y: c.y, t: c.t, W: c.W, v: c.v });
       (ctx.relQ || (ctx.relQ = [])).push(c);
-      if (P.role === 'main') ctx.vaporW = (ctx.vaporW || 0) + c.W;
+      if (P.role === 'main') { ctx.vaporW = (ctx.vaporW || 0) + c.W; ctx.airW = (ctx.airW || 0) + (c.Wa || 0); }
     }
   }
   function setOffReleases(ctx) {
@@ -1240,15 +1276,43 @@
     for (const c of Q) detonate(ctx, c.x, c.y, c.t, c.W, { hot: c.hot, tamped: c.tamped, hv: c.v });
   }
 
+  // Energy a round sheds to the air at hypervelocity: the air molecules hit its front so hard they turn to plasma and go
+  // off. Each stretch of path records what it shed; when the round is done the stretches are merged into at most 12 blasts.
+  function airShed(P, x, y, t, dE, v) {
+    if (!(dE > 0) || v <= HV0 || P.jet || P.role === 'frag') return;
+    (P.air || (P.air = [])).push({ x, y, t, dE, v });
+  }
+  function airRelease(P) {
+    const S = P.air;
+    if (!S || !S.length) return;
+    P.air = null;
+    let tot = 0;
+    for (const s of S) { s.W = hvFrac(s.v) * s.dE / TNT_J; tot += s.W; }
+    if (!(tot > 2e-4)) return;
+    const target = tot / 12, G = [];
+    let c = null;
+    for (const s of S) {
+      if (!c) c = { W: 0, x: 0, y: 0, t: 0, v: 0 };
+      c.W += s.W; c.x += s.x * s.W; c.y += s.y * s.W; c.t += s.t * s.W; c.v = Math.max(c.v, s.v);
+      if (c.W >= target && G.length < 11) { G.push(c); c = null; }
+    }
+    if (c && c.W > 0) { if (G.length < 12) G.push(c); else { const l = G[G.length - 1], W = l.W + c.W; l.x = (l.x * l.W + c.x) / W; l.y = (l.y * l.W + c.y) / W; l.t = (l.t * l.W + c.t) / W; l.W = W; l.v = Math.max(l.v, c.v); c = null; } }
+    for (const g of G) {
+      if (!(g.W > 0)) continue;
+      const W = g.W, x = g.x / W, y = g.y / W, t = g.t / W;
+      (P.rel || (P.rel = [])).push({ x, y, t, W, Wa: W, hot: g.v > 5000, tamped: false, v: g.v, part: -1 });
+    }
+  }
+
   function openLayer(P, reg) {
     const sp = Math.hypot(P.vx, P.vy);
-    P.layers.push({ part: reg.part, label: reg.part.label, mat: reg.mat.id, vIn: sp, eIn: 0.5 * P.m * sp * sp, mIn: P.m, x0: P.x, y0: P.y, t0: P.t, len: 0, open: true, D: P.D });
+    P.layers.push({ part: reg.part, label: reg.part.label, mat: reg.mat.id, vIn: sp, eIn: keOf(P.m, sp), mIn: P.m, x0: P.x, y0: P.y, t0: P.t, len: 0, open: true, D: P.D });
   }
   function closeLayer(P, why) {
     const L = P.layers[P.layers.length - 1];
     if (!L || !L.open) return;
     const sp = Math.hypot(P.vx, P.vy);
-    L.open = false; L.vOut = sp; L.eOut = 0.5 * P.m * sp * sp; L.mOut = P.m; L.end = why || 'exit';
+    L.open = false; L.vOut = sp; L.eOut = keOf(P.m, sp); L.mOut = P.m; L.end = why || 'exit';
     L.len = Math.hypot(P.x - L.x0, P.y - L.y0); L.t1 = P.t; L.x1 = P.x; L.y1 = P.y;
   }
 
@@ -1550,7 +1614,11 @@
         const ds = hit ? hit.t + EPS : ctx.airStep;
         let sp2 = sp;
         const rhoA = reg.mat.rho;
-        if (rhoA > 0 && !P.jet) { const k = 0.5 * rhoA * P.Cd * frontArea(P) / P.m; sp2 = sp * Math.exp(-k * ds); }
+        if (rhoA > 0 && !P.jet) {
+          const k = 0.5 * rhoA * P.Cd * frontArea(P) / P.m;
+          sp2 = sp >= REL_V ? dragRel(P.m, sp, k, ds).v : sp * Math.exp(-k * ds);
+          if (sp > HV0) airShed(P, P.x + dx * ds / 2, P.y + dy * ds / 2, P.t + ds / 2 / Math.max((sp + sp2) / 2, 1e-6), keOf(P.m, sp) - keOf(P.m, sp2), sp);
+        }
         const dt = ds / Math.max((sp + sp2) / 2, 1e-6);
         P.x += dx * ds; P.y += dy * ds; P.t += dt;
         P.vx = dx * sp2; P.vy = dy * sp2 - (ctx.gravity && !P.jet ? G * dt : 0);
@@ -1690,6 +1758,17 @@
     const dx = Math.cos(a), dy = Math.sin(a);
     if (ammo.fixed || !range || range <= 0) return { v: ammo.v, dir: [dx, dy], t: 0, elev: 0, ok: true };
     const k = vacuum ? 0 : 0.5 * 1.225 * (ammo.Cd || 0.3) * Math.PI * ammo.d * ammo.d / 4 / ammo.m;
+    if (!vacuum && ammo.v >= REL_V) {
+      // too fast for gravity to matter: a straight run with relativistic drag, remembering where the energy was shed
+      const N = 600, ds = range / N, air = [];
+      let v = ammo.v, t = 0;
+      for (let i = 0; i < N; i++) {
+        const r = dragRel(ammo.m, v, k, ds);
+        air.push({ al: (i + 0.5) * ds, dE: r.dE, v });
+        t += ds / Math.max((v + r.v) / 2, 1e-6); v = r.v;
+      }
+      return { v, dir: [dx, dy], t, elev: 0, ok: true, air };
+    }
     const g = vacuum ? 0 : G;
     const nx = -dy, ny = dx;
     function shoot(e) {
@@ -1791,6 +1870,14 @@
       main.primary = true;
       ctx.queue.push(main);
     }
+    if (ap.air && main) {
+      const B = ctx.bounds;
+      for (const a of ap.air) {
+        const x = o.x + dx * (a.al - o.range), y = o.y + dy * (a.al - o.range);
+        if (x < B[0] || x > B[2] || y < B[1] || y > B[3]) continue; // shed before the scene: nothing there to hit
+        airShed(main, x, y, Math.hypot(x - sx, y - sy) / Math.max(a.v, 1), a.dE, a.v);
+      }
+    }
     let id = 0, guard = 0;
     const drain = () => {
       while (ctx.queue.length && guard++ < 520) {
@@ -1828,11 +1915,13 @@
     const deepTrack = jet || main;
     const lastDeep = deepTrack.layers[deepTrack.layers.length - 1];
     const firstHit = main.layers.find(l => l.part && !l.part.m.gas);
-    const eLeft = main.end === 'flew' ? 0.5 * main.m * (main.vx * main.vx + main.vy * main.vy) : 0, kept = main.e0 > 0 ? eLeft / main.e0 : 0;
-    const boomTxt = ctx.vaporW > 1e-3 ? ` The impact went off like ${tnt(ctx.vaporW)} of TNT${kept > 0.05 ? `, and it flew on with ${kept > 0.995 ? 'over 99' : Math.round(kept * 100)}% of its energy` : ''}.` : '';
+    const eLeft = main.end === 'flew' ? keOf(main.m, Math.hypot(main.vx, main.vy)) : 0, kept = main.e0 > 0 ? eLeft / main.e0 : 0;
+    const solidW = (ctx.vaporW || 0) - (ctx.airW || 0);
+    const airTxt = ctx.airW > 0.05 ? ` The air in its path went off like ${tnt(ctx.airW)} of TNT along the way.` : '';
+    const boomTxt = solidW > 1e-3 ? ` The impact went off like ${tnt(solidW)} of TNT${kept > 0.05 ? `, and it flew on with ${kept > 0.995 ? 'over 99' : Math.round(kept * 100)}% of its energy` : ''}.` : '';
     if (ctx.goalHit) {
       code = 'breach'; title = 'BREACHED';
-      detail = ctx.goalHit.cook ? `It set off the ammunition inside. That blast got ${into(g)}.` : ctx.goalHit.role === 'blast' ? (ctx.vaporW > 1e-3 && firstHit ? `It hit at ${fmtSpeed(firstHit.vIn)} and went off like ${tnt(ctx.vaporW)} of TNT: the blast got ${into(g)}.` : `The blast got ${into(g)}.`) :
+      detail = ctx.goalHit.cook ? `It set off the ammunition inside. That blast got ${into(g)}.` : ctx.goalHit.role === 'blast' ? (solidW > 1e-3 && firstHit ? `It hit at ${fmtSpeed(firstHit.vIn)} and went off like ${tnt(solidW)} of TNT: the blast got ${into(g)}.` : `The blast got ${into(g)}.`) :
         ctx.goalHit.role === 'jet' ? `The jet got ${into(g)}.` :
         `${ctx.goalHit.role === 'main' ? 'It' : ctx.goalHit.role === 'frag' ? 'A fragment' : ctx.goalHit.role === 'pellet' ? 'A pellet' : 'A piece'} got ${into(g)} at ${Math.round(ctx.goalHit.v).toLocaleString('en-US')} m/s.` + (ctx.goalHit.role !== 'blast' && !ctx.goalHit.cook ? boomTxt : '');
     } else if (ctx.goalWeak && main.layers.some(l => l.part && !l.part.bg)) {
@@ -1843,7 +1932,7 @@
     else if (jet) {
       code = 'stopped'; title = 'HELD';
       detail = lastDeep ? `The jet died ${fmtLen(lastDeep.len)} into the ${lc(lastDeep.label)}.` : 'The jet broke up in the air.';
-    } else if (main.end === 'vaporised') { code = 'stopped'; title = 'VAPORISED'; detail = `It turned to plasma on the ${lc(last.label)} and went off like ${tnt(ctx.vaporW || 0)} of TNT, but the blast did not get ${into(g)}.`; }
+    } else if (main.end === 'vaporised') { code = 'stopped'; title = 'VAPORISED'; detail = `It turned to plasma on the ${lc(last.label)} and went off like ${tnt(solidW)} of TNT, but the blast did not get ${into(g)}.`; }
     else if (main.end === 'detonated') { code = 'stopped'; title = 'HELD'; detail = g ? `It blew up before it got ${into(g)}.` : 'It blew up short of the target.'; }
     else if (!main.layers.some(l => l.part && !l.part.bg) && !main.ricochets) { code = 'miss'; title = 'MISSED'; detail = last ? 'It missed the target and hit the ' + lc(last.label) + '.' : 'It never hit anything.'; }
     else if ((main.end === 'stopped' || main.end === 'consumed') && main.endPart && main.endPart.bg && main.layers.some(l => l.part && !l.part.bg && l.end === 'exit')) { code = 'through'; title = 'WENT THROUGH'; detail = g ? `Passed through but never got ${into(g)}.` : 'Passed clean through.'; }
@@ -1856,6 +1945,11 @@
     else if (main.ricochets && !main.layers.some(l => l.end === 'exit')) { code = 'ricochet'; title = 'RICOCHET'; detail = `Glanced off at ${ctx.events.find(e => e.type === 'ricochet' && e.role === 'main').deg} degrees from straight-on.`; }
     else if (main.end === 'flew' && main.layers.length) { code = 'through'; title = 'WENT THROUGH'; detail = (g ? `Passed through but never got ${into(g)}.` : 'Passed clean through.') + boomTxt; }
     else { code = 'miss'; title = 'MISSED'; detail = 'It never hit anything.'; }
+    // a round so light for its size that the air strips nearly all of its energy before it arrives: the shock does the work
+    if (firstHit && ctx.airW > 0.05 && firstHit.eIn < 0.01 * keOf(ctx.ammo.m, ctx.ammo.v)) {
+      detail = `It burned up in the air before it got there; its shock wave went off like ${tnt(ctx.airW)} of TNT along the way.` + (ctx.goalHit ? ` The blast got ${into(g)}.` : '');
+    } else detail += airTxt;
+    if (ctx.ammo.v >= C_LIGHT) detail += ' Faster than light: real physics has no answer there, so the game keeps scaling the energy.';
     let tEnd = 0;
     for (const t of ctx.tracks) for (const p of t.pts) if (p.t > tEnd) tEnd = p.t;
     for (const e of ctx.events) if (e.t > tEnd) tEnd = e.t;
@@ -1920,7 +2014,7 @@
     return Math.max(0, P.x);
   }
 
-  const api = { POSES, STATUS, BODY, bodyXf, peopleKit: { personParts, bodyBox, rawPoly, boxOf, polysClash, autoCrew }, hvFrac, HV0, HV1, HV_PLASMA, therm, centroidOf, polyNear, HYPER, TNT_J, tnt, into, lc, MAT, G, compileMap, resetDamage, fire, approach, prepAmmo, rhaPen, regionAt, raycast, rng, fmtLen, overRadius, mills, polyDist, pip, circlePoly, rectPoly, sizeScale, tateU };
+  const api = { POSES, STATUS, BODY, bodyXf, peopleKit: { personParts, bodyBox, rawPoly, boxOf, polysClash, autoCrew }, hvFrac, keOf, vOfKE, C_LIGHT, HV0, HV1, HV_PLASMA, therm, centroidOf, polyNear, HYPER, TNT_J, tnt, into, lc, MAT, G, compileMap, resetDamage, fire, approach, prepAmmo, rhaPen, regionAt, raycast, rng, fmtLen, overRadius, mills, polyDist, pip, circlePoly, rectPoly, sizeScale, tateU };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BreachPhys = api;
 })(typeof self !== 'undefined' ? self : this);
