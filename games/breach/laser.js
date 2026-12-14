@@ -164,6 +164,7 @@ export function makeLaser(o) {
   // small core under the beam (T) in a bigger heated region (Tr, radius R) that spreads with time; the region is what
   // stores the heat and what cools slowly into the cold bulk, so a spot stays hot for seconds to minutes after the beam
   // leaves. Melting only comes from the heat the hot core pushes into the material.
+  const COLD_MAX = 30; // how far the cold of one spot can reach (metres): the whole scene round it
   function heat(s, dt, Tt, clock) {
     const m = s.m, r = s.r, thin = m.thick < r, drv = Tt != null;
     const Cc = m.rho * m.c * (thin ? Math.PI * r * r * m.thick : 2 / 3 * Math.PI * r * r * r);
@@ -221,6 +222,24 @@ export function makeLaser(o) {
         s.spent = tp; s.dirty = true;
         if (o.puff) for (let i = 0; i < 4; i++) o.puff(s.pt.x + (Math.random() - 0.5) * s.Rmax * 0.3, s.pt.y + i * s.Rmax * 0.1, s.pt.z, i < 2 ? '#e9e4ff' : '#c9c2b8', Math.min(s.Rmax, 3) * (0.35 + i * 0.12), i < 2 ? { max: 0.6, op: 0.6 } : { max: 2, op: 0.25 });
       }
+    }
+    // cold, mirrored on heat. Counted in powers of ten from the room, 0 K sits as far below (capped at the same ten and a
+    // half) as 10 trillion K sits above, so a spot driven to 0 K sends its cold out as fast as that gas front races
+    // through a part, and everything round it freezes; milder cold spreads slower, like milder heat. The front gathers
+    // speed as the spot itself gets colder.
+    if (drv && Tt < T0 - 1 && s.kind !== 'person') {
+      const kT = Math.min(Math.log10(T0 / Math.max(Tt, 1e-9)), Math.log10(1e13 / T0));
+      const k = kT * Math.min(Math.max((T0 - s.T) / (T0 - Tt), 0), 1);
+      s.Fc = Math.min(COLD_MAX, (s.Fc || 0) + dt * 0.006 * Math.sqrt(T0 * 10 ** k / 3134));
+      if (s.Fc > s.Rcap) s.Rcap = s.Fc;
+      if (s.Fc > s.R) s.R = s.Fc;
+    }
+    // under ~80 K the air itself condenses on the cold surface and runs off as liquid air (pale blue drops)
+    // (while the beam holds it there and a few seconds after: past that the frost has sealed the surface)
+    if (s.Tr < 80 && o.drip && s.kind !== 'person' && clock - s.lastHit < 5) {
+      s.airAcc = (s.airAcc || 0) + dt * Math.min(6, 1 + (s.R || 0) * 0.6);
+      const k = Math.min(Math.floor(s.airAcc), 4);
+      if (k >= 1) { s.airAcc -= k; o.drip({ x: s.pt.x, y: s.pt.y, z: s.pt.z, n: k, size: Math.min(Math.max(s.r * 0.25, 0.003), 0.02), T: s.Tr, cold: true }); }
     }
     // a part melted through: the crater is a real hole in it (it grows a step at a time, up to the part's own size)
     if ((s.V > 0 || s.Fv > 0 || s.Fm > 0) && s.kind === 'part' && s.tg.part) {
@@ -302,7 +321,9 @@ export function makeLaser(o) {
     // a hole that grew: the parts (and the physics) have to know
     if (spots.some(s => s.dirty) && clock - lastRefresh > 0.08) { for (const s of spots) s.dirty = false; lastRefresh = clock; o.holesChanged(); }
     upload();
-    return { busy: (b && b.on) || spots.some(s => Math.abs(s.T - T0) > 2 || Math.abs(s.Tr - T0) > 2 || s.fire > 0), spot: hitInfo };
+    const busy = (b && b.on) || spots.some(s => Math.abs(s.T - T0) > 2 || Math.abs(s.Tr - T0) > 2 || s.fire > 0);
+    const slow = busy && !(b && b.on) && !spots.some(s => s.fire > 0 || Math.abs(s.T - s.Tr) > 40 || s.T > s.m.melt);
+    return { busy, slow, spot: hitInfo };
   }
   // each spot is drawn as its heated region and, while the core is clearly hotter (or colder), a small core on top
   function upload() {
@@ -372,7 +393,10 @@ export function makeLaser(o) {
         o.puff(end.x, end.y, end.z, s.T > 1e4 ? '#e9e4ff' : null, Math.min(Fv * 1.2, S * 1.3 * g * 3), { fire: s.T <= 1e4, max: 0.45, op: 0.85 });
         o.puff(end.x, end.y + S * 0.4 * g, end.z, '#b9b2a8', S * 1.8 * g, { max: 1.5, op: 0.35 });
       }
-      if (!heatMode && s.T < 250) o.puff(end.x, end.y - S * 0.3, end.z, '#eef6ff', S * 1.4, { max: 1.4, op: 0.3 });
+      if (!heatMode && s.T < 250) {
+        const g = 1 + Math.min(Math.log10(T0 / Math.max(s.T, 1e-9)), 10.5) * 0.25;
+        o.puff(end.x, end.y - S * 0.3, end.z, '#eef6ff', Math.min(Math.max(s.Fc || 0, S) * 0.5, S * 1.4 * g * 3), { max: 1.4, op: 0.3 });
+      }
     }
   }
   function clear() {

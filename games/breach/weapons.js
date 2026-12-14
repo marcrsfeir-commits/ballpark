@@ -413,8 +413,9 @@ export function makeArmory(o) {
   let vm = false;
   const vF = new V3(), vU = new V3(), vR = new V3(), vX = new V3(), vY = new V3(), vZ = new V3(), vM = new THREE.Matrix4();
   function hold(cam, ammo, tgt) {
-    vm = !!cam;
-    if (!cam) return;
+    // put away: hidden until the next place()
+    if (!cam) { if (vm) { vm = false; hidden = true; root.visible = false; } return; }
+    vm = true;
     if (ammo !== undefined) set(ammo);
     hidden = !cur || !cur.userData.rest;
     root.visible = !hidden; stand.visible = false;

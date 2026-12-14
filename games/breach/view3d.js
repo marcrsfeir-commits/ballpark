@@ -1544,7 +1544,9 @@ export function createView(canvas) {
   const aimRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 1, 40), new THREE.MeshBasicMaterial({ color: 0xff8a3d, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthTest: false }));
   aimRing.renderOrder = 10; scene.add(aimRing);
   const aimDot = new THREE.Mesh(new THREE.CircleGeometry(0.14, 16), aimRing.material); aimRing.add(aimDot);
+  let lastAim = null;
   function setAim(a) {
+    lastAim = a;
     aimLine.visible = aimRing.visible = !!a;
     ARM.place(a && !a.noLine ? a : null, a ? a.ammo : undefined);
     armPad();
@@ -2772,7 +2774,7 @@ export function createView(canvas) {
   let lzHoles = false;
   const LZ = makeLaser({ scene, camera, Phys, target: laserTarget, spark: (...a) => FX.spark(...a), puff: (...a) => FX.puff(...a),
     // molten droplets run out of the pool and fall, orange at first, dark once they have cooled
-    drip: d => { const sm = smOf(), g = env.vac ? 0 : 9.8 * sm * sm, rn = () => Math.random() - 0.5; for (let i = 0; i < d.n; i++) FX.chunk({ x: d.x, y: d.y, z: d.z, vx: rn() * 0.5 * sm, vy: Math.random() * 0.35 * sm, vz: rn() * 0.5 * sm, s: d.size * (0.6 + Math.random() * 0.8), color: new THREE.Color('#2a2623'), g, drag: 0.15, glow: reduceM ? 0.7 : 1, cool: 1.8 }); },
+    drip: d => { const sm = smOf(), g = env.vac ? 0 : 9.8 * sm * sm, rn = () => Math.random() - 0.5; for (let i = 0; i < d.n; i++) FX.chunk({ x: d.x, y: d.y, z: d.z, vx: rn() * 0.5 * sm, vy: Math.random() * 0.35 * sm, vz: rn() * 0.5 * sm, s: d.size * (0.6 + Math.random() * 0.8), color: new THREE.Color(d.cold ? '#cfe6ff' : '#2a2623'), g, drag: 0.15, glow: d.cold ? 0 : reduceM ? 0.7 : 1, cool: 1.8 }); },
     hurt: (g, l, zl) => hurt(g, l, zl, 0), holesChanged: () => { lzHoles = true; }, world: () => T && T.world });
   function laserStep(dt, b) { const r = LZ.step(dt, b); r.holes = lzHoles; lzHoles = false; return r; }
   function pick(cx, cy) {
@@ -2798,7 +2800,7 @@ export function createView(canvas) {
   let vmOn = false, vmTgt = null;
   function viewModel(on, ammo) {
     if (on) { vmOn = true; ARM.hold(camera, ammo, vmTgt); armPad(); }
-    else if (vmOn) { vmOn = false; vmTgt = null; ARM.hold(null); }
+    else if (vmOn) { vmOn = false; vmTgt = null; ARM.hold(null); ARM.place(lastAim && !lastAim.noLine ? lastAim : null); armPad(); }
     forceDraw = true;
   }
   controls.addEventListener('start', () => { vmTgt = null; });

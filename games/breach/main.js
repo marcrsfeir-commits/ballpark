@@ -314,7 +314,7 @@ function presetDef(def, ed) {
 // ------------------------------------------------------------------ state
 // the laser's state (its code is at the end of the file)
 const LZ = { on: false, mode: 1, T: 3000, w: 0.02, beam: false, key: false, cx: 0, cy: 0, pid: null, touches: 0, snd: null };
-let lasBusy = false;
+let lasBusy = false, lasSlow = false, slowT = 0;
 const st = {
   mode: 'sandbox', src: 'bench', preset: null, map: null, world: null, rawIdx: null, edits: {},
   bench: normBench(store.get('bench', { plates: STACKS[0].plates })),
@@ -1410,7 +1410,7 @@ let raf = 0, lastNow = 0, lastBusy = false;
 function kick() { if (!raf && V) raf = requestAnimationFrame(frame); }
 function frame(now) {
   raf = 0;
-  const dt = lastNow ? clamp((now - lastNow) / 1000, 0, 0.05) : 1 / 60; lastNow = now;
+  const raw = lastNow ? (now - lastNow) / 1000 : 1 / 60, dt = clamp(raw, 0, 0.05); lastNow = now;
   const R = st.round, dS = TC.paused ? 0 : dt;
   let rec = false;
   if (R && R.at != null) replayStep(R, dS);
@@ -1447,12 +1447,14 @@ function frame(now) {
       if (done) endPlay();
     } else if (clk.t0 != null && dS > 0) clk.t += TC.auto ? dS * V.sm : dS / TC.F;
   }
-  if (LZ.on || LZ.beam || lasBusy) lasTick(dt);
+  if (LZ.on || LZ.beam || lasBusy) lasTick(lasSlow ? clamp(raw, 0, 0.5) : dt);
   const busy = V.frame(dt, TC);
   if (rec && st.round === R) { V.record(); tapeRec(R, dS); }
   lastBusy = busy;
   syncTimebar(now);
-  if ((st.play && !TC.paused) || busy || lasBusy || LZ.beam) kick(); else lastNow = 0;
+  if ((st.play && !TC.paused) || busy || LZ.beam || (lasBusy && !lasSlow)) kick();
+  else if (lasBusy) { if (!slowT) slowT = setTimeout(() => { slowT = 0; kick(); }, 250); }
+  else lastNow = 0;
 }
 // rp: replaying (what was written down sets the bullet cam's spin and blend)
 function drawShot(p, t, dt, rp) {
@@ -2241,6 +2243,8 @@ function setLaser(on) {
   $('lasBtn').classList.toggle('on', LZ.on); $('lasBtn').setAttribute('aria-pressed', LZ.on);
   $('lasPanel').hidden = !LZ.on;
   gl.classList.toggle('lasing', LZ.on);
+  // the gun is put away while the laser is out
+  if (V && V.viewModel) V.viewModel(st.mode === 'sandbox' && !st.bcam && !LZ.on, st.ammo);
   if (V && V.controls) {
     // the left button (one finger) fires the beam; the camera turns with the right button (two fingers)
     V.controls.mouseButtons.LEFT = LZ.on ? -1 : 0; V.controls.mouseButtons.RIGHT = LZ.on ? 0 : 2;
@@ -2280,7 +2284,7 @@ function lasTick(dt) {
   const r = gl.getBoundingClientRect();
   const b = LZ.beam ? { on: true, cx: LZ.cx, cy: LZ.cy, ndcX: (LZ.cx - r.left) / r.width * 2 - 1, ndcY: -((LZ.cy - r.top) / r.height) * 2 + 1, Tt: LZ.T, w: LZ.w } : null;
   const res = V.laserStep(dt, b);
-  lasBusy = res.busy;
+  lasBusy = res.busy; lasSlow = !!res.slow;
   if (res.holes) { capKey = ''; if (!st.play) refresh(); }
   lasSound(res.spot);
 }
