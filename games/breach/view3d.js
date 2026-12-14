@@ -2794,6 +2794,21 @@ export function createView(canvas) {
 
   // a shot from the camera through a screen point (null: the middle of the view). p is where the ray first meets
   // something (a part, a person, a piece of scenery or the ground), or a point out in the air if it meets nothing
+  // the sandbox's first-person gun (see ARM.hold): on while the player shoots from the camera
+  let vmOn = false, vmTgt = null;
+  function viewModel(on, ammo) {
+    if (on) { vmOn = true; ARM.hold(camera, ammo, vmTgt); armPad(); }
+    else if (vmOn) { vmOn = false; vmTgt = null; ARM.hold(null); }
+    forceDraw = true;
+  }
+  controls.addEventListener('start', () => { vmTgt = null; });
+  // keyboard orbit: turn the view round its target by dAz (radians, left-right) and dEl (up-down)
+  function orbitBy(dAz, dEl) {
+    const off = camera.position.clone().sub(controls.target), sp = new THREE.Spherical().setFromVector3(off);
+    sp.theta += dAz; sp.phi = clamp(sp.phi - dEl, 0.08, Math.PI * 0.49); sp.makeSafe();
+    camera.position.copy(controls.target).add(off.setFromSpherical(sp));
+    userTook = true; tween = null; wide = null; vmTgt = null; controls.update(); forceDraw = true;
+  }
   function shootRay(cx, cy) {
     if (!T) return null;
     const r = canvas.getBoundingClientRect();
@@ -2811,6 +2826,7 @@ export function createView(canvas) {
     if (hs.length && hs[0].distance < best) { best = hs[0].distance; p = hs[0].point.clone(); kind = 'scenery'; }
     if (floor.visible && d.y < -1e-6) { const t = (gy() - o.y) / d.y; if (t > 0 && t < best) { best = t; p = o.clone().addScaledVector(d, t); kind = 'ground'; } }
     if (!p) p = o.clone().addScaledVector(d, Math.max(camera.position.distanceTo(controls.target), S));
+    vmTgt = p.clone();
     return { o: o.toArray(), d: d.toArray(), p: p.toArray(), kind };
   }
 
@@ -2830,6 +2846,7 @@ export function createView(canvas) {
     let busy = false, quiet = false;
     coneT += dt;
     if (ARM.step(dt)) busy = true;
+    if (vmOn) ARM.hold(camera, undefined, vmTgt);
     if (wide && !wide.p2 && !userTook && !bcamOn && (wide.B.dead || wide.B.cool >= 0.65)) {
       wide.p2 = true;
       const gY = floor.visible ? gy() : wide.e.y;
@@ -2886,7 +2903,7 @@ export function createView(canvas) {
 
   return {
     renderer, camera, controls, scene, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
-    shootRay, setPaths, pathTo, pathOff, clearPaths, setFrags, burst, casingBurst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, holdCam, pick, probe, resize, frame,
+    shootRay, setPaths, pathTo, pathOff, clearPaths, setFrags, burst, casingBurst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, holdCam, viewModel, orbitBy, pick, probe, resize, frame,
     camInfo: () => ({ pos: camera.position.toArray().map(v => +v.toFixed(2)), tgt: controls.target.toArray().map(v => +v.toFixed(2)), wide: wide ? +wide.dist.toFixed(1) : 0, S: +S.toFixed(2), fog: scene.fog ? [+scene.fog.near.toFixed(1), +scene.fog.far.toFixed(1)] : null, live: fxLive, took: userTook }),
     laserStep, laserClear: () => LZ.clear(), laserSpots: () => LZ.spots(),
     weaponFire: () => ARM.fire(), weapon: () => ARM.current(),

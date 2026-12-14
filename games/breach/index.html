@@ -44,7 +44,7 @@
         <label class="las-row" style="grid-template-columns:44px 1fr auto"><span>Temp</span><input type="range" id="lasTemp" min="0" max="1000" value="278" aria-label="Target temperature"><b id="lasTempV">3,000 K</b></label>
         <label class="las-row" style="grid-template-columns:44px 1fr auto"><span>Beam</span><input type="range" id="lasW" min="0" max="1000" value="482" aria-label="Beam width"><b id="lasWV">2 cm</b></label>
         <p class="las-i" id="lasI"></p>
-        <p class="las-tip">Hold on anything to beam it. Right-drag or two fingers turn the camera. H laser, X hot or cold, Space beams at the aim.</p>
+        <p class="las-tip">Hold on anything to beam it. Right-drag or two fingers turn the camera. H laser, X hot or cold, Space beams at the middle of the view.</p>
       </div>
       <div class="pop" id="pop" hidden aria-live="polite"></div>
       <div class="timebar" id="timebar" role="group" aria-label="Slow motion">
@@ -104,7 +104,7 @@
         </div>
         <div class="row angle">
           <span class="lab">Angle <b id="angVal">0</b></span>
-          <div class="steps">
+          <div class="steps" hidden>
             <button class="step" id="angDn" type="button" aria-label="Aim lower">-</button>
             <button class="step" id="angUp" type="button" aria-label="Aim higher">+</button>
             <button class="step wide" id="aimReset" type="button">Default aim</button>
@@ -115,7 +115,7 @@
           <button class="btn ghost" id="replay" type="button" disabled>Replay</button>
           <button class="btn ghost" id="reset" type="button" disabled>Repair</button>
         </div>
-        <p class="keys">Click or tap to fire from the camera at that spot. Enter or F fires through the middle of the view, again mid-shot for a salvo / J rewind / K pause / L forward / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round / H laser / X laser hot or cold</p>
+        <p class="keys">Click or tap to fire from the camera at that spot. Enter or F fires through the middle of the view, again mid-shot for a salvo / J rewind / K pause / L forward / R repair / arrows turn the camera / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round / H laser / X laser hot or cold</p>
       </section>
 
       <section class="controls" id="dailyCtl" hidden>

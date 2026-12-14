@@ -298,8 +298,8 @@ export function makeLaser(o) {
     const camPos = camera.position;
     const end = pt ? V2.copy(pt) : V2.set(b.ndcX || 0, b.ndcY || 0, 0.5).unproject(camera).sub(camPos).normalize().multiplyScalar(60).add(camPos);
     const d = camPos.distanceTo(end);
-    // the emitter: low and to the right of the view, as if held
-    const org = V1.set(0.78, -0.82, 0.5).unproject(camera).sub(camPos).normalize().multiplyScalar(Math.max(d * 0.25, camera.near * 4)).add(camPos);
+    // the emitter: just under the middle of the view, so the beam leaves from the player's eye line
+    const org = V1.set(0, -0.62, 0.5).unproject(camera).sub(camPos).normalize().multiplyScalar(Math.max(Math.min(d * 0.1, 2), camera.near * 6)).add(camPos);
     const dir = end.clone().sub(org), len = dir.length(); if (len < 1e-9) { beam.visible = false; return; }
     dir.divideScalar(len);
     const heatMode = s ? s.dir > 0 : b.Tt > T0, lg = Math.min(Math.log10(Math.max(b.Tt, 10)) + 1, 14);

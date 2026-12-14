@@ -407,8 +407,31 @@ export function makeArmory(o) {
     stand.visible = true;
   }
   // the world box of the gun and its stand (null when none shows)
+  // first person: a hand-held gun sits low and to the right of the view, its muzzle pointing at tgt (a world point, or
+  // straight ahead when null). Crew weapons (tank guns, launchers on tripods, the rail gun) are not held: hidden.
+  // The offsets scale with the gun's length, so a pistol and a rocket launcher fill the same corner of the view.
+  let vm = false;
+  const vF = new V3(), vU = new V3(), vR = new V3(), vX = new V3(), vY = new V3(), vZ = new V3(), vM = new THREE.Matrix4();
+  function hold(cam, ammo, tgt) {
+    vm = !!cam;
+    if (!cam) return;
+    if (ammo !== undefined) set(ammo);
+    hidden = !cur || !cur.userData.rest;
+    root.visible = !hidden; stand.visible = false;
+    if (hidden) return;
+    const lb = cur.userData.lb, Lw = Math.max(0.12, lb.max.x - lb.min.x);
+    cam.getWorldDirection(vF); vU.set(0, 1, 0).applyQuaternion(cam.quaternion); vR.crossVectors(vF, vU).normalize();
+    const dist = Lw * 1.05 + cam.near * 4;
+    root.position.copy(cam.position).addScaledVector(vF, dist).addScaledVector(vR, dist * 0.24).addScaledVector(vU, -dist * 0.12);
+    if (tgt) vX.copy(tgt).sub(root.position); else vX.copy(vF);
+    if (vX.lengthSq() < 1e-12 || vX.dot(vF) <= 0) vX.copy(vF);
+    vX.normalize(); vZ.crossVectors(vX, vU);
+    if (vZ.lengthSq() < 1e-10) vZ.set(0, 0, 1);
+    vZ.normalize(); vY.crossVectors(vZ, vX);
+    root.quaternion.setFromRotationMatrix(vM.makeBasis(vX, vY, vZ));
+  }
   function bounds() {
-    if (!cur || !root.visible) return null;
+    if (!cur || !root.visible || vm) return null;
     root.updateMatrixWorld(true);
     const b = new THREE.Box3().setFromObject(cur), t = new THREE.Box3();
     // only what shows: a hidden part of the stand keeps whatever scale it had last
@@ -443,5 +466,5 @@ export function makeArmory(o) {
     }
     return busy;
   }
-  return { set, place, fire, step, bounds, current: () => curW && curW.k, root };
+  return { set, place, hold, fire, step, bounds, current: () => curW && curW.k, root };
 }

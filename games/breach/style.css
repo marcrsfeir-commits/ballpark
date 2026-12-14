@@ -339,3 +339,7 @@ select { appearance: auto; background: #13161b; color: var(--ink); border: 1px s
 .sheet-q { display: block; margin: 10px 14px 0; width: calc(100% - 28px); padding: 8px 11px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255, 255, 255, .05); color: var(--ink); font: inherit; font-size: 14px; flex: none; }
 .sheet-q:focus-visible { outline: 2px solid var(--hot2); outline-offset: 1px; }
 .nohits { grid-column: 1 / -1; margin: 18px 4px; color: var(--mute, #9aa0a8); }
+
+/* keyboard aim: where Enter / F fire (the middle of the view) */
+#xhair { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid #ff8a3d; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; display: none; z-index: 3; }
+#xhair.on { display: block; }

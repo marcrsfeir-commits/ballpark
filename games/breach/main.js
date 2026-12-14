@@ -737,6 +737,7 @@ function updateAim() {
   aimInfo = firstSolid();
   // mid-round the aim stays up (the next shot can go in while this one plays), except in the bullet's own camera
   if (V) V.setAim(st.mode === 'sandbox' && !st.bcam || st.play && (st.mode !== 'sandbox' || st.bcam) || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit, noLine: st.bcam, ammo: st.ammo });
+  if (V && V.viewModel) V.viewModel(st.mode === 'sandbox' && !st.bcam && !LZ.on, st.ammo);
   if (V && st.bcam && !st.play) { const k = bcamKey(); if (k !== bcamK) { bcamK = k; bcamPreview(); } }
   hud(); kick();
 }
@@ -1064,7 +1065,7 @@ function fireNow(onDone) {
   if (R0 && R0.at != null) branchHere(R0);
   const a = prep(), z = st.aimZ, snap = worldSnap();
   const ray = ammoRay; ammoRay = null;
-  if (V.weaponFire && !ray) V.weaponFire();
+  if (V.weaponFire) V.weaponFire();
   const saved = prepZ(z, a.d || 0.01);
   let res;
   try { res = Phys.fire(st.world, a, { x: st.aim[0], y: st.aim[1], angle: st.aim[2], range: a.fixed ? 0 : st.range, z }); }
@@ -1086,6 +1087,18 @@ const MAX_SHOTS = 12;
 // it is run out and the shot goes in straight after, so no click is lost.
 let queuedFire = null, ammoRay = null;
 const RAY_SLOPE = 3.8; // steepest the line may climb out of the section plane (depth per unit along it): about 75 degrees off it
+// a small ring in the middle of the view while the player aims with the keyboard (Enter / F fire through it)
+function kbdAim(on) {
+  let x = document.getElementById('xhair');
+  if (!x && on && V) {
+    const cv = document.querySelector('#stage canvas') || document.querySelector('canvas');
+    if (!cv || !cv.parentElement) return;
+    x = document.createElement('div'); x.id = 'xhair'; x.setAttribute('aria-hidden', 'true');
+    cv.parentElement.appendChild(x);
+    cv.addEventListener('pointermove', () => kbdAim(false));
+  }
+  if (x) x.classList.toggle('on', !!on && st.mode === 'sandbox');
+}
 function shoot(ray) {
   if (!V || st.mode !== 'sandbox') return;
   ray = ray || V.shootRay(null); if (!ray) return;
@@ -2003,7 +2016,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   const k = e.key.toLowerCase();
-  if (k === 'f') { if (st.mode === 'sandbox' && !LZ.on && !e.repeat) shoot(); return; }
+  if (k === 'f') { if (st.mode === 'sandbox' && !LZ.on && !e.repeat) { kbdAim(true); shoot(); } return; }
   if (k === 'h') { if (st.mode === 'sandbox') setLaser(!LZ.on); return; }
   if (k === 'x' && LZ.on) { lasFlip(); return; }
   if (k === 'c') { toggleCut(); return; }
@@ -2017,12 +2030,12 @@ document.addEventListener('keydown', e => {
   if (k === 'v') { setView(VIEWS[(viewIdx + 1) % VIEWS.length]); return; }
   if (st.mode !== 'sandbox') return;
   if (st.play && !(e.key.startsWith('Arrow') || k === 'q' || k === 'e' || k === 'a' || k === '-' || k === '_' || k === '=' || k === '+')) return;
-  if (e.key === 'ArrowUp') { nudgeAim(1, 0, e.shiftKey); e.preventDefault(); }
-  else if (e.key === 'ArrowDown') { nudgeAim(-1, 0, e.shiftKey); e.preventDefault(); }
-  else if (e.key === 'ArrowLeft') { nudgeAim(0, -1, e.shiftKey); e.preventDefault(); }
-  else if (e.key === 'ArrowRight') { nudgeAim(0, 1, e.shiftKey); e.preventDefault(); }
-  else if (k === 'q') turn(e.shiftKey ? 1 : 5);
-  else if (k === 'e') turn(e.shiftKey ? -1 : -5);
+  if (e.key.startsWith('Arrow')) {
+    const st5 = (e.shiftKey ? 1 : 5) * Math.PI / 180;
+    const dA = e.key === 'ArrowLeft' ? -st5 : e.key === 'ArrowRight' ? st5 : 0, dE = e.key === 'ArrowUp' ? st5 : e.key === 'ArrowDown' ? -st5 : 0;
+    if (V && V.orbitBy) { V.orbitBy(dA, dE); kbdAim(true); kick(); }
+    e.preventDefault();
+  }
   else if (k === 'r') repair();
   else if (k === '-' || k === '_') setSpeed(prep().v / 2);
   else if (k === '=' || k === '+') setSpeed(prep().v * 2);
@@ -2239,9 +2252,11 @@ function setLaser(on) {
 function lasBegin(x, y) { LZ.cx = x; LZ.cy = y; LZ.beam = true; lasStart(); kick(); }
 function lasEnd() { LZ.beam = false; LZ.key = false; LZ.pid = null; lasStop(); }
 // the keyboard beams at the aim marker (move it with the arrows)
+// Space beams through the middle of the view, the same place Enter / F shoot
 function lasKeyAim() {
-  const r = gl.getBoundingClientRect(), v = new V.camera.position.constructor(st.aim[0], st.aim[1], st.aimZ).project(V.camera);
-  LZ.cx = r.left + (v.x + 1) / 2 * r.width; LZ.cy = r.top + (1 - v.y) / 2 * r.height;
+  const r = gl.getBoundingClientRect();
+  LZ.cx = r.left + r.width / 2; LZ.cy = r.top + r.height / 2;
+  kbdAim(true);
 }
 function lasKeyStart() { LZ.key = true; lasKeyAim(); lasBegin(LZ.cx, LZ.cy); probeAt(LZ.cx, LZ.cy, false); }
 document.addEventListener('keyup', e => { if (e.key === ' ' && LZ.key) lasEnd(); });
