@@ -270,36 +270,101 @@ function vignette(g, w, h) {
 }
 function niceStep(v) { const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; }
 const ART_COL = {
-  bullet: '#c9823f', hp: '#c9823f', ap: '#b8863d', shell: '#8a8c5a', rod: '#4f555e', railslug: '#9aa4ad', slug: '#8b9097', ball: '#5a5e63', bb: '#d1a83a',
-  bbw: '#f1f1ea', pellet: '#7d8590', cannonball: '#2f3134', hail: '#e3f4ff', rock: '#6b5a4a', golf: '#f4f4f0', baseball: '#f4f1e8', paintball: '#e8448f',
-  chicken: '#f6f1e6', brick: '#b5523b', puck: '#1d1f22', arrow: '#c9a066', bolt: '#b6bcc3', dart: '#c9a066', pubdart: '#b9c1c9', javelin: '#c9a066',
+  bullet: '#c9823f', fmj: '#c9823f', hp: '#c9823f', ap: '#b8863d', apg: '#b8863d', api: '#b8863d', slap: '#d9a441', lead: '#8d9298', glans: '#7f858b',
+  shell: '#8a8c5a', shellhe: '#5e6a3c', shellap: '#2c2e31', shellapi: '#2c2e31', apcbc: '#34383a', apds: '#4a4e55',
+  rod: '#4f555e', roddu: '#2f3237', railslug: '#9aa4ad', slug: '#8b9097', frangible: '#a98a63', beanbag: '#3f6fb0', lgg: '#cfe4ee',
+  ball: '#9aa0a8', bb: '#c4814a', bbw: '#f1f1ea', pellet: '#7d8590', shotball: '#80858c', flechette: '#4b4f56', cannonball: '#2b2c2e', hail: '#e3f4ff', rock: '#6b5a4a',
+  golf: '#f4f4f0', baseball: '#f4f1e8', tennis: '#c5dd2b', cricket: '#a8201f', shotput: '#8e949b', leadball: '#7d8389', alball: '#b9c0c7', stone: '#b4ab97', potato: '#b5925c',
+  paintball: '#e8448f', chicken: '#efd9ad', brick: '#b5523b', puck: '#1d1f22', arrow: '#c9a066', bolt: '#b6bcc3', dart: '#c9a066', pubdart: '#b9c1c9', javelin: '#c9a066',
   spear: '#9aa1a8', nail: '#a5acb3', rpg: '#5d6b4f', pf: '#59654a', missile: '#c8cbc4', cruise: '#b8bcc0', bomb: '#5a6152', penbomb: '#4f5648',
-  bolt2: '#9aa1a8', frag: '#8a8f96', debris: '#9a9fa5', jet: '#ffb347', shotshell: '#7d8590',
+  hellfire: '#6a7552', javelinm: '#53584c', kornet: '#66704e', tow: '#5c6648', hydra: '#5b6740', brimstone: '#b9bfba', nlaw: '#6a7355', heatfs: '#6a7355',
+  grenade: '#4a5230', mortar: '#566040', sdb: '#6b715f', fab: '#6a7157',
+  bolt2: '#9aa1a8', frag: '#8a8f96', debris: '#9a9fa5', jet: '#ffb347', shotshell: '#b3262b',
 };
+// arts that draw as a ball (length = diameter, never tumbled), arts whose length is stretched for show, minimum length/diameter
+const ROUND_ART = new Set(['ball', 'bb', 'bbw', 'cannonball', 'hail', 'rock', 'golf', 'baseball', 'paintball', 'chicken', 'shotball', 'tennis', 'cricket', 'shotput', 'leadball', 'alball', 'stone', 'potato', 'grenade']);
+const SPUN = new Set(['bullet', 'hp', 'ap', 'fmj', 'lead', 'apg', 'api', 'slap']);
+const MIN_LD = { pellet: 1.3, slug: 1.3, glans: 2.1, missile: 8, rpg: 6, pf: 3, shell: 4, shellhe: 4, shellap: 3.4, shellapi: 3.4, apcbc: 4, hellfire: 8, javelinm: 8, kornet: 8, tow: 8, hydra: 9, brimstone: 8, nlaw: 7, heatfs: 5, mortar: 5.5, sdb: 7, fab: 5, bomb: 5, penbomb: 6 };
+// which 2D drawing a key uses
+const FAMILY = {
+  fmj: 'bullet', lead: 'bullet', apg: 'ap', api: 'ap', slap: 'ap', shellhe: 'shell', shellap: 'shell', shellapi: 'shell', apcbc: 'shell', apds: 'shell',
+  roddu: 'rod', hellfire: 'missile', javelinm: 'missile', kornet: 'missile', tow: 'missile', hydra: 'missile', brimstone: 'missile', nlaw: 'missile', heatfs: 'missile',
+  mortar: 'bomb', sdb: 'bomb', fab: 'bomb', flechette: 'dart', bolt2: 'bolt2', shotball: 'ball', leadball: 'ball', alball: 'ball', shotput: 'ball', cannonball: 'ball',
+  tennis: 'ball', cricket: 'ball', stone: 'ball', potato: 'ball', baseball: 'ball', golf: 'ball', bb: 'ball', bbw: 'ball', paintball: 'ball', hail: 'ball', rock: 'ball', grenade: 'ball',
+};
+const TIP2D = { ap: '#1b1b1b', apg: '#2f9a45', api: '#1b1b1b', slap: '#2b2f36' };
 function artOf(tr) {
   if (tr.role === 'frag') return 'frag';
   if (tr.role === 'debris') return 'debris';
-  if (tr.role === 'pellet' || (tr.role === 'main' && tr.spec && !tr.spec.art)) return 'pellet';
+  if (tr.role === 'pellet' || (tr.role === 'main' && tr.spec && !tr.spec.art)) return 'shotball';
   return (tr.spec && tr.spec.art) || 'bullet';
+}
+function drawBall(g, art, r) {
+  const col = ART_COL[art] || '#999';
+  const gr = g.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.08, 0, 0, r);
+  gr.addColorStop(0, shade(col, art === 'hail' ? 0.5 : 0.4)); gr.addColorStop(0.55, col); gr.addColorStop(1, shade(col, -0.42));
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); g.stroke();
+  g.save(); g.beginPath(); g.arc(0, 0, r, 0, 7); g.clip();
+  g.lineWidth = Math.max(0.8, r * 0.07);
+  if (art === 'baseball' || art === 'cricket') {
+    g.strokeStyle = art === 'baseball' ? '#c0392b' : '#efe4cf';
+    g.setLineDash(art === 'baseball' ? [r * 0.1, r * 0.1] : [r * 0.07, r * 0.07]);
+    if (art === 'baseball') { g.beginPath(); g.arc(-r * 1.05, 0, r * 0.95, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(r * 1.05, 0, r * 0.95, Math.PI - 0.9, Math.PI + 0.9); g.stroke(); }
+    else { g.beginPath(); g.moveTo(-r, -r * 0.08); g.lineTo(r, -r * 0.08); g.moveTo(-r, r * 0.08); g.lineTo(r, r * 0.08); g.stroke(); }
+    g.setLineDash([]);
+  } else if (art === 'tennis') {
+    g.strokeStyle = '#f5f5ee'; g.lineWidth = Math.max(1, r * 0.1);
+    g.beginPath(); g.arc(-r * 1.05, 0, r * 0.95, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(r * 1.05, 0, r * 0.95, Math.PI - 0.9, Math.PI + 0.9); g.stroke();
+  } else if (art === 'golf' && r > 5) {
+    g.fillStyle = 'rgba(0,0,0,.16)';
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const x = (i - 2 + (j % 2) * 0.5) * r * 0.42, y = (j - 2) * r * 0.37; if (x * x + y * y < r * r * 0.7) { g.beginPath(); g.arc(x, y, r * 0.1, 0, 7); g.fill(); } }
+  } else if (art === 'paintball') {
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.stroke();
+  } else if (art === 'potato') {
+    g.fillStyle = 'rgba(70,45,20,.5)'; for (const [x, y] of [[-0.3, -0.2], [0.25, 0.3], [0.3, -0.35], [-0.2, 0.4]]) { g.beginPath(); g.arc(x * r, y * r, r * 0.07, 0, 7); g.fill(); }
+  } else if (art === 'grenade') {
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1;
+    for (let i = -2; i <= 2; i++) { g.beginPath(); g.moveTo(-r, i * r * 0.38); g.lineTo(r, i * r * 0.38); g.moveTo(i * r * 0.38, -r); g.lineTo(i * r * 0.38, r); g.stroke(); }
+  } else if (art === 'stone') {
+    g.fillStyle = 'rgba(60,55,45,.3)'; for (const [x, y] of [[-0.4, 0.1], [0.3, -0.3], [0.1, 0.45]]) { g.beginPath(); g.arc(x * r, y * r, r * 0.12, 0, 7); g.fill(); }
+  }
+  g.restore();
 }
 function drawProj(g, art, x, y, ang, len, wid) {
   const col = ART_COL[art] || '#c9823f';
+  const fam = FAMILY[art] || art;
   g.save(); g.translate(x, y); g.rotate(ang);
   const L = len, h = Math.max(wid, 1.6) / 2;
   g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1;
-  switch (art) {
-    case 'bullet': case 'hp': case 'ap': case 'shell': case 'slug': {
+  switch (fam) {
+    case 'bullet': case 'hp': case 'ap': case 'shell': case 'slug': case 'frangible': case 'apds': {
       g.beginPath(); g.moveTo(-L / 2, -h); g.lineTo(L * 0.05, -h);
-      if (art === 'hp' || art === 'slug') { g.lineTo(L / 2, -h * 0.8); g.lineTo(L / 2, h * 0.8); }
+      if (art === 'hp' || art === 'slug' || art === 'frangible') { g.lineTo(L / 2, -h * 0.8); g.lineTo(L / 2, h * 0.8); }
+      else if (art === 'fmj' || art === 'lead') { g.quadraticCurveTo(L * 0.5, -h * 1.05, L / 2, 0); g.quadraticCurveTo(L * 0.5, h * 1.05, L * 0.05, h); }
       else { g.quadraticCurveTo(L * 0.4, -h, L / 2, 0); g.quadraticCurveTo(L * 0.4, h, L * 0.05, h); }
       g.lineTo(-L / 2, h); g.closePath(); g.fill(); g.stroke();
-      if (art === 'ap') { g.fillStyle = '#1b1b1b'; g.beginPath(); g.moveTo(L * 0.3, -h * 0.6); g.quadraticCurveTo(L * 0.45, -h * 0.3, L / 2, 0); g.quadraticCurveTo(L * 0.45, h * 0.3, L * 0.3, h * 0.6); g.closePath(); g.fill(); }
-      if (art === 'shell') { g.fillStyle = '#c9823f'; g.fillRect(-L * 0.32, -h, L * 0.07, h * 2); }
+      if (fam === 'ap') {
+        if (art === 'slap') { g.globalAlpha = 0.85; g.fillStyle = '#2b2f36'; g.fillRect(-L * 0.42, -h * 0.55, L * 0.88, h * 1.1); g.globalAlpha = 1; }
+        else {
+          if (art === 'api') { g.fillStyle = '#c0282d'; g.fillRect(L * 0.18, -h, L * 0.07, h * 2); }
+          g.fillStyle = TIP2D[art] || '#1b1b1b'; g.beginPath(); g.moveTo(L * 0.3, -h * 0.6); g.quadraticCurveTo(L * 0.45, -h * 0.3, L / 2, 0); g.quadraticCurveTo(L * 0.45, h * 0.3, L * 0.3, h * 0.6); g.closePath(); g.fill();
+        }
+      }
+      if (fam === 'shell') {
+        const cu = '#c9823f';
+        g.fillStyle = cu; g.fillRect(-L * 0.36, -h, L * 0.07, h * 2);
+        if (art === 'shellhe') { g.fillStyle = '#e6c42a'; g.fillRect(L * 0.1, -h, L * 0.05, h * 2); g.fillStyle = '#9aa1a8'; g.fillRect(L * 0.4, -h * 0.35, L * 0.1, h * 0.7); }
+        if (art === 'shellapi') { g.fillStyle = '#c0282d'; g.fillRect(L * 0.2, -h, L * 0.07, h * 2); }
+        if (art === 'apcbc') { g.fillStyle = '#9ea4aa'; g.beginPath(); g.moveTo(L * 0.18, -h); g.quadraticCurveTo(L * 0.42, -h * 0.9, L / 2, 0); g.quadraticCurveTo(L * 0.42, h * 0.9, L * 0.18, h); g.closePath(); g.fill(); }
+      }
       break;
     }
     case 'rod': case 'railslug': {
       g.beginPath(); g.moveTo(-L / 2, -h); g.lineTo(L * 0.38, -h); g.lineTo(L / 2, 0); g.lineTo(L * 0.38, h); g.lineTo(-L / 2, h); g.closePath(); g.fill(); g.stroke();
-      if (art === 'rod') { g.fillStyle = '#6c737c'; g.beginPath(); g.moveTo(-L / 2, -h); g.lineTo(-L * 0.36, -h); g.lineTo(-L / 2, -h * 3.2); g.closePath(); g.moveTo(-L / 2, h); g.lineTo(-L * 0.36, h); g.lineTo(-L / 2, h * 3.2); g.closePath(); g.fill(); }
+      if (fam === 'rod') {
+        g.fillStyle = '#9097a0'; g.beginPath(); g.moveTo(L * 0.4, -h * 0.9); g.lineTo(L / 2, 0); g.lineTo(L * 0.4, h * 0.9); g.closePath(); g.fill();
+        g.fillStyle = art === 'roddu' ? '#44484f' : '#6c737c'; g.beginPath(); g.moveTo(-L / 2, -h); g.lineTo(-L * 0.36, -h); g.lineTo(-L * 0.46, -h * 3.2); g.lineTo(-L / 2 - L * 0.02, -h * 3.2); g.closePath(); g.moveTo(-L / 2, h); g.lineTo(-L * 0.36, h); g.lineTo(-L * 0.46, h * 3.2); g.lineTo(-L / 2 - L * 0.02, h * 3.2); g.closePath(); g.fill();
+      }
       break;
     }
     case 'arrow': case 'bolt': case 'dart': case 'pubdart': case 'javelin': case 'spear': case 'nail': {
@@ -307,6 +372,7 @@ function drawProj(g, art, x, y, ang, len, wid) {
       g.fillRect(-L / 2, -sh, L * 0.86, sh * 2);
       g.fillStyle = art === 'nail' ? '#a5acb3' : '#8e959c'; g.beginPath(); g.moveTo(L * 0.36, -sh * 2.2); g.lineTo(L / 2, 0); g.lineTo(L * 0.36, sh * 2.2); g.closePath(); g.fill();
       if (art === 'nail') { g.fillRect(-L / 2, -sh * 3, sh * 1.6, sh * 6); }
+      else if (art === 'flechette') { g.fillStyle = '#6d727a'; g.beginPath(); g.moveTo(-L / 2, 0); g.lineTo(-L * 0.3, 0); g.lineTo(-L * 0.46, -sh * 4); g.closePath(); g.moveTo(-L / 2, 0); g.lineTo(-L * 0.3, 0); g.lineTo(-L * 0.46, sh * 4); g.closePath(); g.fill(); }
       else if (art !== 'javelin' && art !== 'spear') { g.fillStyle = art === 'pubdart' ? '#2a6fdb' : '#d8443a'; g.beginPath(); g.moveTo(-L / 2, 0); g.lineTo(-L * 0.3, 0); g.lineTo(-L * 0.44, -sh * 4); g.closePath(); g.moveTo(-L / 2, 0); g.lineTo(-L * 0.3, 0); g.lineTo(-L * 0.44, sh * 4); g.closePath(); g.fill(); }
       break;
     }
@@ -316,6 +382,11 @@ function drawProj(g, art, x, y, ang, len, wid) {
       g.beginPath();
       if (art === 'rpg' || art === 'pf') { g.ellipse(L * 0.28, 0, L * 0.16, h, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(L * 0.4, -h * 0.4); g.lineTo(L / 2, 0); g.lineTo(L * 0.4, h * 0.4); g.fill(); }
       else { g.moveTo(L * 0.22, -bh); g.quadraticCurveTo(L * 0.45, -bh, L / 2, 0); g.quadraticCurveTo(L * 0.45, bh, L * 0.22, bh); g.fill(); }
+      if (art !== 'rpg' && art !== 'pf' && art !== 'missile' && art !== 'cruise') {
+        g.fillStyle = art === 'brimstone' ? '#e9ecea' : art === 'javelinm' ? '#1b1d1f' : '#26292b';
+        g.beginPath(); g.moveTo(L * 0.34, -bh * 0.8); g.quadraticCurveTo(L * 0.46, -bh * 0.5, L / 2, 0); g.quadraticCurveTo(L * 0.46, bh * 0.5, L * 0.34, bh * 0.8); g.closePath(); g.fill();
+        if (art === 'hydra' || art === 'hellfire') { g.fillStyle = '#e6c42a'; g.fillRect(L * 0.18, -bh, L * 0.03, bh * 2); }
+      }
       g.fillStyle = shade(col, -0.35);
       g.beginPath(); g.moveTo(-L / 2, -bh); g.lineTo(-L * 0.36, -bh); g.lineTo(-L / 2, -bh - h * 1.1); g.closePath(); g.moveTo(-L / 2, bh); g.lineTo(-L * 0.36, bh); g.lineTo(-L / 2, bh + h * 1.1); g.closePath(); g.fill();
       if (art === 'cruise') { g.fillRect(-L * 0.05, -bh - h * 1.4, L * 0.12, h * 2.8 + bh * 2); }
@@ -324,27 +395,53 @@ function drawProj(g, art, x, y, ang, len, wid) {
     case 'bomb': case 'penbomb': {
       g.beginPath(); g.moveTo(-L * 0.36, -h); g.lineTo(L * 0.2, -h); g.quadraticCurveTo(L * 0.46, -h, L / 2, 0); g.quadraticCurveTo(L * 0.46, h, L * 0.2, h); g.lineTo(-L * 0.36, h); g.closePath(); g.fill(); g.stroke();
       g.fillStyle = shade(col, -0.3); g.fillRect(-L / 2, -h * 1.15, L * 0.16, h * 2.3);
+      if (art === 'sdb') { g.fillRect(-L * 0.12, -h * 1.7, L * 0.2, h * 3.4); }
       g.fillStyle = '#c9b43a'; g.fillRect(L * 0.12, -h, L * 0.03, h * 2);
+      if (art === 'bomb' || art === 'fab') g.fillRect(-L * 0.1, -h, L * 0.03, h * 2);
       break;
     }
     case 'chicken': {
       const r = Math.max(L, wid) / 2;
       g.beginPath(); g.ellipse(-r * 0.1, 0, r, r * 0.72, 0, 0, 7); g.fill(); g.stroke();
-      g.beginPath(); g.arc(r * 0.85, -r * 0.35, r * 0.42, 0, 7); g.fill(); g.stroke();
-      g.fillStyle = '#d63b2f'; g.beginPath(); g.arc(r * 0.85, -r * 0.82, r * 0.18, 0, 7); g.fill();
-      g.fillStyle = '#e8a33a'; g.beginPath(); g.moveTo(r * 1.2, -r * 0.4); g.lineTo(r * 1.55, -r * 0.3); g.lineTo(r * 1.2, -r * 0.2); g.fill();
+      g.beginPath(); g.ellipse(-r * 0.7, r * 0.55, r * 0.4, r * 0.18, 0.5, 0, 7); g.fill(); g.stroke();
+      g.beginPath(); g.ellipse(-r * 0.15, -r * 0.55, r * 0.35, r * 0.15, -0.3, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = shade(col, -0.18); g.beginPath(); g.moveTo(r * 0.8, -r * 0.3); g.lineTo(r * 1.15, -r * 0.15); g.lineTo(r * 0.8, r * 0.1); g.fill();
       break;
     }
     case 'brick': case 'puck': g.fillRect(-L / 2, -h, L, h * 2); g.strokeRect(-L / 2, -h, L, h * 2); break;
+    case 'pellet': {
+      g.beginPath(); g.moveTo(-L / 2, -h * 0.95); g.lineTo(-L * 0.28, -h * 0.95); g.quadraticCurveTo(-L * 0.18, -h * 0.55, -L * 0.1, -h * 0.55); g.lineTo(-L * 0.02, -h);
+      g.quadraticCurveTo(L * 0.4, -h, L / 2, 0); g.quadraticCurveTo(L * 0.4, h, -L * 0.02, h); g.lineTo(-L * 0.1, h * 0.55); g.quadraticCurveTo(-L * 0.18, h * 0.55, -L * 0.28, h * 0.95); g.lineTo(-L / 2, h * 0.95); g.closePath(); g.fill(); g.stroke();
+      break;
+    }
+    case 'glans': {
+      g.beginPath(); g.ellipse(0, 0, L / 2, h, 0, 0, 7); g.fill(); g.stroke(); break;
+    }
+    case 'beanbag': case 'lgg': {
+      g.beginPath(); g.ellipse(0, 0, Math.max(L, wid) / 2, h, 0, 0, 7); g.fill(); g.stroke();
+      if (art === 'beanbag') { g.strokeStyle = 'rgba(255,255,255,.5)'; g.beginPath(); g.moveTo(-L * 0.5, 0); g.lineTo(L * 0.5, 0); g.stroke(); }
+      break;
+    }
+    case 'shotshell': {
+      g.fillRect(-L / 2, -h, L, h * 2); g.strokeRect(-L / 2, -h, L, h * 2);
+      g.fillStyle = '#c9a43a'; g.fillRect(-L / 2, -h, L * 0.22, h * 2);
+      break;
+    }
     case 'frag': case 'debris': case 'bolt2': {
       const r = Math.max(L, wid) / 2;
-      g.beginPath(); g.moveTo(r, 0); g.lineTo(r * 0.2, -r * 0.9); g.lineTo(-r, -r * 0.4); g.lineTo(-r * 0.6, r * 0.8); g.lineTo(r * 0.4, r * 0.7); g.closePath(); g.fill();
+      g.beginPath();
+      if (art === 'bolt2') {
+        g.fillRect(-L / 2, -h * 0.5, L * 0.8, h); g.beginPath(); g.moveTo(-L / 2 - L * 0.04, -h); g.lineTo(-L / 2 + L * 0.2, -h); g.lineTo(-L / 2 + L * 0.2, h); g.lineTo(-L / 2 - L * 0.04, h); g.closePath(); g.fill();
+        g.strokeStyle = 'rgba(0,0,0,.35)'; for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(-L * 0.2 + i * L * 0.1, -h * 0.5); g.lineTo(-L * 0.2 + i * L * 0.1, h * 0.5); g.stroke(); }
+        break;
+      }
+      g.moveTo(r, 0); g.lineTo(r * 0.2, -r * 0.9); g.lineTo(-r, -r * 0.4); g.lineTo(-r * 0.6, r * 0.8); g.lineTo(r * 0.4, r * 0.7); g.closePath(); g.fill();
       break;
     }
     default: {
       const r = Math.max(L, wid) / 2;
-      g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); g.stroke();
-      if (art === 'baseball' || art === 'golf') { g.strokeStyle = art === 'baseball' ? '#c0392b' : 'rgba(0,0,0,.25)'; g.beginPath(); g.arc(-r * 0.6, 0, r * 0.7, -0.9, 0.9); g.stroke(); }
+      if (art === 'hail') g.globalAlpha *= 0.85;
+      drawBall(g, art, r);
     }
   }
   g.restore();
@@ -356,13 +453,14 @@ function artBox(c, ammo) {
   const sp = PREP[ammo.id];
   let L = sp.L || sp.m / (sp.rho * Math.PI * sp.d * sp.d / 4), D = sp.d;
   if (ammo.pellets) { L = D = ammo.pellets.mm / 1000; }
-  const round = ['ball', 'bb', 'bbw', 'pellet', 'cannonball', 'hail', 'rock', 'golf', 'baseball', 'paintball', 'chicken', 'shotshell'].includes(ammo.art);
+  else if (MIN_LD[ammo.art]) L = Math.max(L, D * MIN_LD[ammo.art]);
+  const round = ROUND_ART.has(ammo.art);
   let len = w * 0.72, wid = len * D / L;
   if (round) { len = wid = h * 0.5; }
   if (wid > h * 0.42) { const k = h * 0.42 / wid; wid *= k; len *= k; }
   wid = Math.max(wid, 3);
-  if (ammo.pellets) { for (let i = 0; i < 5; i++) drawProj(g, 'pellet', w * (0.3 + i * 0.1), h * (0.38 + (i % 2) * 0.24), 0, h * 0.2, h * 0.2); return; }
-  drawProj(g, ammo.art === 'shotshell' ? 'pellet' : ammo.art, w / 2, h / 2, 0, len, wid);
+  if (ammo.pellets) { const pa = ammo.pelletArt || 'shotball'; for (let i = 0; i < 5; i++) drawProj(g, pa, w * (0.3 + i * 0.1), h * (0.38 + (i % 2) * 0.24), 0, h * 0.2, h * 0.2); return; }
+  drawProj(g, ammo.art, w / 2, h / 2, 0, len, wid);
 }
 
 // ------------------------------------------------------------------ map thumbnails
@@ -384,4 +482,4 @@ function drawThumb(c, def) {
 
 }
 
-export { fit, SX, SY, tile, shade, drawWorld, drawScene, SKY, niceStep, ART_COL, artOf, drawProj, artBox, drawThumb, ERASE_KINDS };
+export { fit, SX, SY, tile, shade, drawWorld, drawScene, SKY, niceStep, ART_COL, ROUND_ART, SPUN, MIN_LD, artOf, drawProj, artBox, drawThumb, ERASE_KINDS };

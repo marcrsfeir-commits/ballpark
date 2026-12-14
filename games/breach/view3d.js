@@ -5,7 +5,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as SA from './section.js';
 import { makeFx } from './fx3d.js';
-import { DIORAMAS, applyLook, batcher, mergeGeos, worldUV, T as DT } from './diorama.js';
+import { makeWreck } from './wreck.js';
+import { makeLaser, laserPatch, LASER_U, LASER_GLSL } from './laser.js';
+import { makeArmory } from './weapons.js';
+import { DIORAMAS, dioReady, applyLook, batcher, mergeGeos, worldUV, T as DT } from './diorama.js';
 
 const Phys = self.BreachPhys;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -24,7 +27,7 @@ const TEX_SIZE = { wood: 0.16, masonry: 0.3, concrete: 0.2, stone: 0.25, soil: 0
 const CUT_KINDS = new Set([...SA.ERASE_KINDS, 'fabric']);
 const DUCT = new Set(['metal', 'polymer', 'fabric', 'composite']);
 const BRITTLE = new Set(['masonry', 'concrete', 'stone', 'ceramic', 'glass', 'soil', 'era']);
-const METAL_ART = new Set(['bullet', 'hp', 'ap', 'shell', 'rod', 'railslug', 'slug', 'ball', 'bb', 'pellet', 'nail', 'bolt', 'cannonball', 'spear', 'penbomb', 'bomb', 'shotshell']);
+const METAL_ART = new Set(['bullet', 'hp', 'ap', 'shell', 'rod', 'railslug', 'slug', 'ball', 'bb', 'pellet', 'nail', 'bolt', 'cannonball', 'spear', 'penbomb', 'bomb', 'shotshell', 'fmj', 'lead', 'apg', 'api', 'slap', 'glans', 'shellhe', 'shellap', 'shellapi', 'apcbc', 'apds', 'roddu', 'flechette', 'shotball', 'leadball', 'alball', 'shotput', 'bolt2', 'frag', 'debris']);
 
 // ------------------------------------------------------------------ shader chunks (holes, dents)
 const VERT_HEAD = `uniform vec4 uDP[${ND}];\nuniform vec4 uDD[${ND}];\nuniform int uND;\nuniform mat4 uRigI;\nvarying vec3 vWP;\n`;
@@ -43,12 +46,47 @@ for (int i = 0; i < ${ND}; i++) {
   }
 }`;
 const FRAG_HEAD = `uniform vec4 uCA[${NC}];\nuniform vec4 uCB[${NC}];\nuniform int uNC;\nuniform vec4 uSp[${NS}];\nuniform vec4 uSk[${NS}];\nuniform int uNS;
-uniform vec4 uHt[${NH}];\nuniform vec4 uHk[${NH}];\nuniform int uNH;\nvarying vec3 vWP;
+uniform vec4 uHt[${NH}];\nuniform vec4 uHk[${NH}];\nuniform int uNH;\nvarying vec3 vWP;\nuniform float uLKind;\n${LASER_GLSL}
+#define BREACH_DMG
+uniform mat4 uRigI;
+uniform mat4 projectionMatrix;
+uniform highp sampler2D uPolyTex;
+uniform int uPolyRow;
+uniform int uPolyN;
+uniform vec2 uZr;
+uniform vec2 uZx;
+// the part's own section (its polygon, kept two corners to a texel) and depth: is a point inside its solid?
+vec2 bPV(int i) { vec4 t = texelFetch(uPolyTex, ivec2(i >> 1, uPolyRow), 0); return (i & 1) == 0 ? t.xy : t.zw; }
+bool bSolid(vec3 q) {
+  if (q.z < uZr.x || q.z > uZr.y || (q.z > uZx.x && q.z < uZx.y)) return false;
+  if (uPolyN < 3) return true;
+  bool c = false; vec2 a = bPV(uPolyN - 1);
+  for (int i = 0; i < 4096; i++) {
+    if (i >= uPolyN) break;
+    vec2 b = bPV(i);
+    if ((b.y > q.y) != (a.y > q.y) && q.x < (a.x - b.x) * (q.y - b.y) / (a.y - b.y) + b.x) c = !c;
+    a = b;
+  }
+  return c;
+}
 float bHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float bNoise(vec3 x) {
   vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(bHash(i), bHash(i + vec3(1, 0, 0)), f.x), mix(bHash(i + vec3(0, 1, 0)), bHash(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(bHash(i + vec3(0, 0, 1)), bHash(i + vec3(1, 0, 1)), f.x), mix(bHash(i + vec3(0, 1, 1)), bHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// which hole (if any) a point is inside, by the same broken edge the surface shows (-1: solid)
+int bHole(vec3 p) {
+  for (int i = 0; i < ${NS}; i++) {
+    if (i >= uNS) break;
+    float r = uSp[i].w; if (r <= 0.0) continue;
+    vec3 q = p - uSp[i].xyz; float d = length(q), jag = uSk[i].x;
+    if (d > r * (1.0 + jag)) continue;
+    float rr = r;
+    if (jag > 0.0) { vec3 nq = q * (3.2 / r) + uSk[i].z; rr = r * (1.0 + jag * ((bNoise(nq) * 0.65 + bNoise(nq * 2.7) * 0.35) * 2.0 - 1.0)); }
+    if (d < rr) return i;
+  }
+  return -1;
 }
 // colour of something glowing at temperature T (kelvin), dull red to white
 vec3 bBody(float T) {
@@ -60,7 +98,9 @@ vec3 bBody(float T) {
 }
 `;
 const FRAG_CUT = `
+gl_FragDepth = gl_FragCoord.z;
 float bRing = 0.0, bDark = 0.0; vec3 bHot = vec3(0.0);
+vec3 bP = vWP; bool bBore = false, bIn = false; vec3 bNr = vec3(0.0, 0.0, 1.0); float bAO = 1.0, bK = 1.0, bDist = 1.0;
 for (int i = 0; i < ${NC}; i++) {
   if (i >= uNC) break;
   vec3 a = uCA[i].xyz; vec3 ab = uCB[i].xyz - a;
@@ -78,7 +118,7 @@ for (int i = 0; i < ${NS}; i++) {
   float rr = ar;
   if (jag > 0.0) { vec3 nq = q * (3.2 / ar) + uSk[i].z; rr = ar * (1.0 + jag * ((bNoise(nq) * 0.65 + bNoise(nq * 2.7) * 0.35) * 2.0 - 1.0)); }
   if (r > 0.0) {
-    if (d < rr) discard;
+    if (d < rr) { bIn = true; continue; }
     bRing = max(bRing, (ty > 1.5 ? 0.85 : 1.0) * (1.0 - smoothstep(rr, rr * (ty > 1.5 ? 1.25 : 1.4), d)));
     // a hole still opening (or just opened) under great heat: its edge glows, white where it is hottest
     float hw = uSk[i].w;
@@ -87,21 +127,90 @@ for (int i = 0; i < ${NS}; i++) {
   else if (ty > 2.5) bDark = max(bDark, 0.97 * (1.0 - smoothstep(rr * 0.55, rr, d)));
   else bDark = max(bDark, 0.85 * (1.0 - smoothstep(rr * 0.3, rr, d)));
 }
+// a hole is a hole in something solid: looking into it you see its wall, where the line of sight comes out of the
+// hole (holes that overlap taken together) and back into the material. If that point is no longer inside this part
+// (the hole runs right through), there is nothing of this part to see there.
+if (bIn) {
+  bool bMov = false;
+#ifdef BREACH_WRECK
+  bMov = vBodyMov > 0.5;
+#endif
+  if (bMov || !gl_FrontFacing) discard;
+  vec3 ro = (uRigI * vec4(cameraPosition, 1.0)).xyz; float tP = length(vWP - ro); vec3 rd = (vWP - ro) / tP;
+  float s = 0.0; int hit = -1;
+  for (int it = 0; it < 6; it++) {
+    bool ch = false;
+    for (int i = 0; i < ${NS}; i++) {
+      if (i >= uNS) break;
+      float r = uSp[i].w; if (r <= 0.0) continue;
+      float rB = r * (1.0 + uSk[i].x) * 1.02;
+      vec3 oc = vWP - uSp[i].xyz; float b = dot(oc, rd); float h = b * b - (dot(oc, oc) - rB * rB);
+      if (h <= 0.0) continue;
+      float sq = sqrt(h), s0 = -b - sq, s1 = -b + sq;
+      if (s0 <= s && s1 > s) { s = s1; hit = i; ch = true; }
+    }
+    if (!ch) break;
+  }
+  if (hit < 0) discard;
+  // the line of sight is out of every hole by s (their largest radii); where it really comes out is the broken wall
+  // itself: step along, then halve in on it
+  { float sa = 0.0, sb = s;
+    for (int k = 1; k <= 10; k++) { float t = s * float(k) / 10.0; if (bHole(vWP + rd * t) < 0) { sb = t; break; } sa = t; }
+    for (int k = 0; k < 10; k++) { float m = 0.5 * (sa + sb); if (bHole(vWP + rd * m) >= 0) sa = m; else sb = m; }
+    int hi = bHole(vWP + rd * sa); if (hi >= 0) hit = hi;
+    s = sb; }
+  vec3 q = vWP + rd * s;
+  bool ok = bSolid(q);
+  for (int i = 0; i < ${NC}; i++) {
+    if (i >= uNC) break;
+    if (uCB[i].w > 0.5) continue;
+    vec3 a = uCA[i].xyz; vec3 ab = uCB[i].xyz - a;
+    float hh = clamp(dot(q - a, ab) / max(dot(ab, ab), 1e-14), 0.0, 1.0);
+    if (length(q - a - ab * hh) < uCA[i].w) ok = false;
+  }
+  float sc = (tP + s) / tP;
+#if NUM_CLIPPING_PLANES > 0
+  for (int i = 0; i < UNION_CLIPPING_PLANES; i++) { vec4 pl = clippingPlanes[i]; if (dot(vClipPosition * sc, pl.xyz) > pl.w) ok = false; }
+#endif
+  if (!ok) discard;
+  vec4 cl = projectionMatrix * vec4(-vViewPosition * sc, 1.0);
+  gl_FragDepth = clamp(0.5 * cl.z / cl.w + 0.5, 0.0, 1.0);
+  float ar = uSp[hit].w, rB = ar * (1.0 + uSk[hit].x);
+  bK = 3.2 / ar;
+  vec3 nq = q * bK + uSk[hit].z;
+  bNr = normalize(normalize(uSp[hit].xyz - q) + (vec3(bNoise(nq), bNoise(nq + 7.1), bNoise(nq + 13.7)) - 0.5) * 0.9);
+  // darker the deeper the line of sight runs into the hole (its chord through the hit sphere, whatever face it came in by)
+  { vec3 oc = vWP - uSp[hit].xyz; float b = dot(oc, rd); float h = max(b * b - (dot(oc, oc) - rB * rB), 0.0);
+    bAO = clamp(1.0 - 0.55 * sqrt(h) / rB, 0.4, 1.0); }
+  bP = q; bBore = true; bRing = 0.0; bDark = 0.0; bDist = tP + s;
+  float hw = uSk[hit].w;
+  if (hw > 0.0) bHot = bBody(900.0 + 2900.0 * hw) * hw * 3.5;
+}
 // heat: glowing while hot (now), and the marks it leaves (peak): temper colours on steel, char on things that burn, soot
-vec3 bGlow = bHot; float bTint = 0.0; vec3 bTintC = vec3(0.0);
+vec3 bGlow = bHot; float bTint = 0.0; vec3 bTintC = vec3(0.0); float bTb = 293.0;
 for (int i = 0; i < ${NH}; i++) {
   if (i >= uNH) break;
-  float r = uHt[i].w; float d = length(vWP - uHt[i].xyz);
+  float r = uHt[i].w; float d = length(bP - uHt[i].xyz);
   if (d > r) continue;
   float f = 1.0 - d / r; f = f * f * (3.0 - 2.0 * f);
   float T = 293.0 + (uHk[i].x - 293.0) * f, Tp = 293.0 + (uHk[i].y - 293.0) * f, kind = uHk[i].z;
+  bTb = max(bTb, T);
   if (T > 650.0) bGlow = max(bGlow, bBody(T) * min(pow((T - 650.0) / 650.0, 2.0) * 1.3, 9.0));
   if (kind > 1.5) {
     vec3 c = Tp < 520.0 ? vec3(0.78, 0.66, 0.42) : Tp < 560.0 ? vec3(0.55, 0.36, 0.5) : Tp < 620.0 ? vec3(0.28, 0.36, 0.62) : vec3(0.3, 0.29, 0.28);
     float a = smoothstep(470.0, 560.0, Tp) * 0.75; if (a > bTint) { bTint = a; bTintC = c; }
   } else if (kind > 0.5) { float a = smoothstep(480.0, 600.0, Tp) * 0.93; if (a > bTint) { bTint = a; bTintC = vec3(0.045, 0.038, 0.034); } }
   else { float a = smoothstep(520.0, 950.0, Tp) * 0.5; if (a > bTint) { bTint = a; bTintC = vec3(0.12, 0.11, 0.1); } }
-}`;
+}
+// the laser: where its spots are they set the temperature (heat or frost), and leave their own marks
+float bFrost = 0.0;
+{ float bLw, bLT, bLP; bLas(bP, bLw, bLT, bLP);
+  if (bLw > 0.0) {
+    float Tn = mix(bTb, bLT, bLw);
+    bGlow = mix(bGlow, max(bHot, bLGlowOf(Tn)), bLw);
+    bFrost = bLFrost(Tn, bP) * bLw;
+    vec4 mk = bLMark(uLKind, bLP); if (mk.a > bTint) { bTint = mk.a; bTintC = mk.rgb; }
+  } }`;
 // close-range grain: smooth value noise in world space, faded in only within uDet of the camera (a few per cent of the
 // scene size), so a surface seen from centimetres away in the bullet cam is not a few smeared texels
 const DETAIL = { value: 0.5 };
@@ -113,26 +222,33 @@ float bVN(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 `;
 const GRAIN = `
   if (uDet > 0.0) { float bFz = 1.0 - smoothstep(uDet * 0.3, uDet, length(vViewPosition));
-    if (bFz > 0.001) { float bN = bVN(vWP * 650.0) * 0.6 + bVN(vWP * 2100.0) * 0.4; diffuseColor.rgb *= 1.0 + bFz * (bN - 0.5) * 0.34; } }`;
+    if (bFz > 0.001) { float bN = bVN(bP * 650.0) * 0.6 + bVN(bP * 2100.0) * 0.4; diffuseColor.rgb *= 1.0 + bFz * (bN - 0.5) * 0.34; } }`;
 function addDamage(mat, U0) {
   const arr = n => Array.from({ length: n }, () => new THREE.Vector4());
   const U = U0 || { uCA: { value: arr(NC) }, uCB: { value: arr(NC) }, uNC: { value: 0 }, uSp: { value: arr(NS) }, uSk: { value: arr(NS) }, uNS: { value: 0 }, uDP: { value: arr(ND) }, uDD: { value: arr(ND) }, uND: { value: 0 },
-    uHt: { value: arr(NH) }, uHk: { value: arr(NH) }, uNH: { value: 0 }, uRigI: { value: new THREE.Matrix4() } };
+    uHt: { value: arr(NH) }, uHk: { value: arr(NH) }, uNH: { value: 0 }, uRigI: { value: new THREE.Matrix4() },
+    uPolyTex: POLY, uPolyRow: { value: 0 }, uPolyN: { value: 0 }, uZr: { value: new THREE.Vector2(-1e9, 1e9) }, uZx: { value: new THREE.Vector2(1e9, -1e9) }, uLKind: { value: 0 } };
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, U); sh.uniforms.uDet = DETAIL;
+    Object.assign(sh.uniforms, U, LASER_U); sh.uniforms.uDet = DETAIL;
     sh.vertexShader = VERT_HEAD + sh.vertexShader
       .replace('#include <beginnormal_vertex>', VERT_NORMAL)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += bDisp;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n  vWP = (uRigI * modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = FRAG_HEAD + FRAG_GRAIN + sh.fragmentShader
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + FRAG_CUT)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, bTintC, bTint);\n  diffuseColor.rgb *= (1.0 - 0.5 * bRing) * (1.0 - 0.72 * bDark);' + GRAIN)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  if (bBore) {\n#ifdef USE_MAP\n    { vec3 an = abs(bNr); vec2 tuv = an.x > an.y && an.x > an.z ? bP.zy : an.y > an.z ? bP.xz : bP.xy;\n      float lod = clamp(log2(max(bDist * 0.9, 1e-3)) + 0.5, 0.0, 10.0);\n      diffuseColor.rgb = diffuse * mix(textureLod(map, vMapUv, 12.0).rgb, textureLod(map, tuv * 0.8, lod).rgb, 0.85); }\n#endif\n    float bG = bNoise(bP * bK * 2.3) * 0.6 + bNoise(bP * bK * 9.0) * 0.4;\n    diffuseColor.rgb *= bAO * (0.72 + 0.5 * bG);\n  }\n  diffuseColor.rgb = mix(diffuseColor.rgb, bTintC, bTint);\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.91, 0.97), bFrost * 0.85);\n  diffuseColor.rgb *= (1.0 - 0.5 * bRing) * (1.0 - 0.72 * bDark);' + GRAIN)
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('receiveShadow', '(receiveShadow && !bBore)'))
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  if (bBore) normal = normalize(mat3(viewMatrix) * (transpose(mat3(uRigI)) * bNr));')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - bFrost; roughnessFactor = mix(roughnessFactor, 0.92, bFrost);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += bGlow;');
   };
-  mat.customProgramCacheKey = () => 'breach-dmg-5';
+  mat.customProgramCacheKey = () => 'breach-dmg-7';
   return U;
 }
 
+// every part's section polygon, one row each (two corners to a texel), for the hole walls in the damage shader
+const POLY = { value: new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType) };
+POLY.value.needsUpdate = true;
 // ------------------------------------------------------------------ small helpers
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -208,6 +324,16 @@ function studioEnv() {
 }
 
 // ------------------------------------------------------------------ projectile shapes (unit: length 1, diameter 1, nose at x = 0)
+// A round is a list of [geometry, material] parts. Profiles are [radius, axial] with the axial running 0 (base) to 1 (nose).
+const shr = o => { o.userData.shared = true; return o; };
+const pmat = (col, met, rough, extra) => shr(new THREE.MeshStandardMaterial(Object.assign({ color: col, metalness: met, roughness: rough }, extra)));
+// the curved nose of a profile: from (r0, y0) to (r1, y1), p fattens (1) or slims (<1) the curve
+function nose(y0, y1, r0, r1, p, n) {
+  const o = []; n = n || 20;
+  for (let i = 1; i <= n; i++) { const u = i / n; o.push([r1 + (r0 - r1) * Math.pow(Math.max(0, 1 - u * u), p), y0 + (y1 - y0) * u]); }
+  return o;
+}
+const BASE0 = [[0, 0], [0.44, 0], [0.5, 0.04]];
 const PROFILES = {
   ogive: [[0, 0], [0.42, 0], [0.5, 0.05], [0.5, 0.55], [0.48, 0.68], [0.41, 0.8], [0.3, 0.9], [0.16, 0.97], [0, 1]],
   hp: [[0, 0], [0.42, 0], [0.5, 0.05], [0.5, 0.62], [0.45, 0.86], [0.4, 1], [0.22, 0.97], [0, 0.93]],
@@ -219,13 +345,75 @@ const PROFILES = {
   rpg: [[0, 0], [0.5, 0], [0.5, 0.6], [0.95, 0.68], [0.95, 0.8], [0.55, 0.93], [0.12, 1], [0, 1]],
   missile: [[0, 0], [0.5, 0], [0.5, 0.8], [0.35, 0.93], [0.12, 0.99], [0, 1]],
   bomb: [[0, 0], [0.25, 0], [0.47, 0.16], [0.5, 0.3], [0.5, 0.74], [0.4, 0.91], [0.15, 0.99], [0, 1]],
+  // handgun round nose, lead round nose with its heel and grease grooves, almond sling bullet
+  fmj: BASE0.concat([[0.5, 0.58]], nose(0.58, 1, 0.5, 0, 0.5, 26)),
+  lead: [[0, 0], [0.4, 0], [0.42, 0.03], [0.42, 0.24], [0.5, 0.27], [0.5, 0.36], [0.44, 0.38], [0.44, 0.43], [0.5, 0.45], [0.5, 0.52]].concat(nose(0.52, 1, 0.5, 0, 0.55, 26)),
+  glans: (() => { const o = []; for (let i = 0; i <= 28; i++) { const u = i / 28; o.push([i === 0 || i === 28 ? 0 : 0.5 * Math.pow(Math.sin(Math.PI * u), 0.7), u]); } return o; })(),
+  // artillery shells: HE with a fuze nose, solid AP shot, capped AP with a pointed ballistic hood
+  shellhe: BASE0.concat([[0.5, 0.56]], nose(0.56, 0.92, 0.5, 0.15, 0.7, 16), [[0.11, 0.93], [0.11, 1], [0, 1]]),
+  shellap: BASE0.concat([[0.5, 0.6]], nose(0.6, 1, 0.5, 0.1, 0.8, 18), [[0, 1]]),
+  apcbc: BASE0.concat([[0.5, 0.5]], nose(0.5, 0.985, 0.5, 0.035, 0.78, 26), [[0, 1]]),
+  foster: [[0, 0.3], [0.3, 0.2], [0.4, 0], [0.5, 0], [0.5, 0.58]].concat(nose(0.58, 1, 0.5, 0.2, 0.65, 14), [[0, 1]]),
+  needle: [[0, 0], [0.5, 0], [0.5, 0.82]].concat(nose(0.82, 1, 0.5, 0, 0.7, 10)),
+  // waisted diabolo air-rifle pellet with its hollow skirt
+  pellet: [[0, 0.17], [0.3, 0.1], [0.42, 0], [0.5, 0.02], [0.5, 0.06], [0.46, 0.22], [0.31, 0.4], [0.3, 0.47], [0.44, 0.55], [0.5, 0.64]].concat(nose(0.64, 1, 0.5, 0, 0.55, 14)),
+  tow: [[0, 0], [0.5, 0], [0.5, 0.86], [0.42, 0.875], [0.1, 0.89], [0.045, 0.9], [0.045, 1], [0, 1]],
+  heatfs: [[0, 0], [0.5, 0], [0.5, 0.6]].concat(nose(0.6, 0.9, 0.5, 0.1, 0.75, 14), [[0.06, 0.9], [0.06, 1], [0, 1]]),
+  mortar: [[0, 0], [0.11, 0], [0.11, 0.3], [0.2, 0.34], [0.5, 0.46], [0.5, 0.78]].concat(nose(0.78, 1, 0.5, 0, 0.65, 14)),
 };
 const ART_SHAPE = {
-  bullet: 'ogive', ap: 'ogive', shell: 'ogive', hp: 'hp', slug: 'slug', rod: 'rod', railslug: 'rail',
+  bullet: 'ogive', ap: 'ogive', apg: 'ogive', api: 'ogive', slap: 'ogive', apds: 'ogive', hp: 'hp', fmj: 'fmj', lead: 'lead', glans: 'glans',
+  slug: 'foster', frangible: 'slug', lgg: 'slug', rod: 'rod', roddu: 'rod', railslug: 'rail', flechette: 'needle', pellet: 'pellet',
+  shell: 'ogive', shellhe: 'shellhe', shellap: 'shellap', shellapi: 'shellap', apcbc: 'apcbc',
   arrow: 'shaft', bolt: 'shaft', dart: 'shaft', pubdart: 'shaft', javelin: 'shaft', spear: 'shaft', nail: 'nail',
-  rpg: 'rpg', pf: 'rpg', missile: 'missile', cruise: 'missile', bomb: 'bomb', penbomb: 'bomb',
+  rpg: 'rpg', pf: 'rpg', missile: 'missile', cruise: 'missile', hellfire: 'missile', javelinm: 'missile', kornet: 'missile', hydra: 'missile', brimstone: 'missile', nlaw: 'missile',
+  tow: 'tow', heatfs: 'heatfs', bomb: 'bomb', penbomb: 'bomb', sdb: 'bomb', fab: 'bomb', mortar: 'mortar',
 };
-const FINS = { rod: [0.12, 3.2, 0.06], arrow: [0.14, 5, 0.04], bolt: [0.12, 4, 0.05], dart: [0.16, 5, 0.04], pubdart: [0.25, 4, 0.04], rpg: [0.16, 2.2, 0.05], pf: [0.18, 2.6, 0.05], missile: [0.12, 2.2, 0.05], cruise: [0.1, 2.0, 0.05], bomb: [0.18, 1.7, 0.05], penbomb: [0.16, 1.5, 0.05] };
+// box fins (feathers and vanes) [chord, 2 x span, thickness]; trapezoid fins and wings: n of them, chord, span, thickness, tip chord / root chord
+const FINS = { arrow: [0.14, 5, 0.04], bolt: [0.12, 4, 0.05], dart: [0.16, 5, 0.04], pubdart: [0.25, 4, 0.04] };
+const TRAP = {
+  rod: { n: 6, c: 0.13, span: 1.9, t: 0.08, sw: 0.4 }, roddu: { n: 6, c: 0.13, span: 1.9, t: 0.08, sw: 0.4 },
+  flechette: { n: 4, c: 0.22, span: 0.75, t: 0.05, sw: 0.5 },
+  rpg: { n: 4, c: 0.16, span: 1.1, t: 0.05, sw: 0.5 }, pf: { n: 4, c: 0.18, span: 1.3, t: 0.05, sw: 0.5 },
+  missile: { n: 4, c: 0.1, span: 1.1, t: 0.05, sw: 0.45 }, hellfire: { n: 4, c: 0.1, span: 0.9, t: 0.05, sw: 0.45 }, javelinm: { n: 4, c: 0.08, span: 0.9, t: 0.04, sw: 0.5 },
+  kornet: { n: 4, c: 0.1, span: 1.0, t: 0.05, sw: 0.45 }, tow: { n: 4, c: 0.07, span: 1.0, t: 0.04, sw: 0.5 }, hydra: { n: 4, c: 0.1, span: 1.2, t: 0.04, sw: 0.4 },
+  brimstone: { n: 4, c: 0.1, span: 0.9, t: 0.04, sw: 0.5 }, nlaw: { n: 4, c: 0.1, span: 1.0, t: 0.04, sw: 0.5 }, heatfs: { n: 6, c: 0.12, span: 1.0, t: 0.05, sw: 0.45 },
+  cruise: { n: 4, c: 0.09, span: 1.4, t: 0.05, sw: 0.5 }, bomb: { n: 4, c: 0.2, span: 1.0, t: 0.05, sw: 0.5 }, penbomb: { n: 4, c: 0.16, span: 0.8, t: 0.05, sw: 0.5 },
+  sdb: { n: 4, c: 0.08, span: 0.8, t: 0.04, sw: 0.5 }, fab: { n: 4, c: 0.2, span: 1.1, t: 0.05, sw: 0.55 }, mortar: { n: 6, c: 0.24, span: 0.42, t: 0.04, sw: 0.6, r0: 0.1 },
+};
+// straight wings: root x (0 = tail), chord, half-span, thickness, tip/root
+const WINGS = { cruise: { x: 0.42, c: 0.17, span: 2.6, t: 0.03, sw: 0.45 }, sdb: { x: 0.5, c: 0.08, span: 1.6, t: 0.025, sw: 0.5 }, brimstone: { x: 0.45, c: 0.07, span: 0.7, t: 0.03, sw: 0.5 } };
+// paint: body finish, bands [y0, y1, colour], a tip or radome [y, colour]
+const COPPER = '#c9823f', YEL = '#e6c42a', RED = '#c0282d';
+const LOOK = {
+  ap: { tip: [0.78, '#1d1d1f'] }, apg: { tip: [0.78, '#2f9a45'] }, api: { tip: [0.8, '#1d1d1f'], bands: [[0.7, 0.785, RED]] },
+  shell: { col: '#8a8c5a', met: 0.6, rough: 0.45, bands: [[0.245, 0.315, COPPER]] },
+  shellhe: { col: '#5b6838', met: 0.3, rough: 0.55, bands: [[0.1, 0.2, COPPER], [0.62, 0.69, YEL]], tip: [0.93, '#9aa0a6'] },
+  shellap: { col: '#222427', met: 0.45, rough: 0.5, bands: [[0.1, 0.19, COPPER]] },
+  shellapi: { col: '#222427', met: 0.45, rough: 0.5, bands: [[0.1, 0.19, COPPER], [0.7, 0.77, RED]], tip: [0.86, '#0d0d0e'] },
+  apcbc: { col: '#2c302f', met: 0.45, rough: 0.5, bands: [[0.1, 0.19, COPPER]], tip: [0.55, '#a8aeb3'] },
+  apds: { col: '#3a3e45', met: 0.85, rough: 0.3, tip: [0.9, '#8d939a'] },
+  rod: { col: '#8a9199', met: 0.6, rough: 0.34, tip: [0.9, '#b4bcc4'] }, roddu: { col: '#41444b', met: 0.5, rough: 0.45, tip: [0.9, '#5d616a'] },
+  slug: { col: '#8b9097', met: 0.7, rough: 0.5 },
+  lead: { col: '#8d9298', met: 0.7, rough: 0.5 }, glans: { col: '#7f858b', met: 0.7, rough: 0.5 }, pellet: { col: '#8f949a', met: 0.7, rough: 0.4 },
+  flechette: { col: '#5b6068', met: 0.8, rough: 0.3 }, frangible: { col: '#8e7660', met: 0.3, rough: 0.9 },
+  rpg: { col: '#5d6b4f', met: 0.2, rough: 0.55 }, pf: { col: '#59654a', met: 0.2, rough: 0.55 },
+  missile: { col: '#c8cbc4', met: 0.2, rough: 0.45 },
+  hellfire: { col: '#6a7552', met: 0.2, rough: 0.5, tip: [0.86, '#202326'], bands: [[0.2, 0.235, YEL], [0.55, 0.575, YEL]] },
+  javelinm: { col: '#4e5347', met: 0.2, rough: 0.5, tip: [0.84, '#15181a'], bands: [[0.3, 0.325, '#d9d9d0']] },
+  kornet: { col: '#66704e', met: 0.2, rough: 0.5, tip: [0.9, '#2a2d2f'], bands: [[0.3, 0.33, YEL]] },
+  tow: { col: '#5c6648', met: 0.2, rough: 0.5, bands: [[0.45, 0.5, YEL], [0.14, 0.16, '#d9d9d0']] },
+  hydra: { col: '#5b6740', met: 0.2, rough: 0.5, tip: [0.9, '#8f9488'], bands: [[0.78, 0.85, YEL]] },
+  brimstone: { col: '#b9bfba', met: 0.2, rough: 0.4, tip: [0.9, '#ecefed'] },
+  nlaw: { col: '#6a7355', met: 0.2, rough: 0.5, tip: [0.9, '#2a2d2f'] },
+  heatfs: { col: '#66704f', met: 0.25, rough: 0.5, bands: [[0.7, 0.76, YEL], [0.08, 0.14, COPPER]] },
+  cruise: { col: '#b8bcc0', met: 0.3, rough: 0.4, tip: [0.93, '#34383b'] },
+  bomb: { col: '#4d5532', met: 0.15, rough: 0.6, bands: [[0.8, 0.85, YEL], [0.52, 0.56, YEL]] },
+  fab: { col: '#68704f', met: 0.15, rough: 0.6, bands: [[0.8, 0.85, YEL], [0.45, 0.49, '#d8d8d0']] },
+  penbomb: { col: '#4f5538', met: 0.25, rough: 0.5, bands: [[0.66, 0.7, YEL]] },
+  sdb: { col: '#6b715f', met: 0.2, rough: 0.5, bands: [[0.8, 0.83, YEL]] },
+  mortar: { col: '#566040', met: 0.2, rough: 0.55, tip: [0.95, '#9aa0a6'], bands: [[0.6, 0.65, YEL]] },
+};
 const projGeoCache = {};
 // close-up noses: the coarse profiles above, with the curved part resampled smooth (the bullet cam gets within a few mm)
 function smoothProfile(shape) {
@@ -242,7 +430,43 @@ function smoothProfile(shape) {
   }
   return P;
 }
-// a fired jacketed bullet: copper, fine turning marks, the six rifling grooves engraved along the bearing surface with
+const V2 = (r, y) => new THREE.Vector2(r, y);
+// a lathe turned to lie along x, nose at 0
+function lathe(pts, seg) {
+  const g = new THREE.LatheGeometry(pts, seg || 56);
+  { const pp = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < pp.count; i++) uv.setY(i, pp.getY(i)); }
+  g.rotateZ(-Math.PI / 2); g.translate(-1, 0, 0); g.computeVertexNormals();
+  return shr(g);
+}
+function radAt(P, y) { for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i]; if (b[1] > a[1] && y >= a[1] && y <= b[1]) return a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]); } return 0; }
+// the piece of a profile between two heights, grown a hair so a painted band or tip sits proud of the body
+function slice(P, y0, y1, k) {
+  const pts = [V2(0, y0), V2(radAt(P, y0) * k, y0)];
+  for (const p of P) if (p[1] > y0 && p[1] < y1) pts.push(V2(p[0] * k, p[1]));
+  pts.push(V2(radAt(P, y1) * k, y1));
+  if (y1 < 1) pts.push(V2(0, y1));
+  return lathe(pts);
+}
+// a trapezoid fin set round the tail (or a pair of wings out at x0), merged into one geometry
+function finShape(x0, c, span, t, sw, r0) {
+  const s = new THREE.Shape(); const e = x0 + c * sw;
+  s.moveTo(x0, r0); s.lineTo(x0 + c, r0); s.lineTo(e + c * 0.1, r0 + span); s.lineTo(x0 + c * 0.05, r0 + span); s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false }); g.translate(0, 0, -t / 2);
+  return g;
+}
+function finSet(f) {
+  const list = [];
+  for (let i = 0; i < f.n; i++) { const g = finShape(-1, f.c, f.span, f.t, f.sw, f.r0 == null ? 0.45 : f.r0); g.rotateX(i / f.n * Math.PI * 2 + Math.PI / 4); list.push(g); }
+  return shr(mergeGeos(list));
+}
+function wingSet(w) {
+  const list = [];
+  for (const s of [1, -1]) { const g = finShape(-1 + w.x, w.c, w.span, w.t, w.sw, 0.48); g.rotateX(s * Math.PI / 2); list.push(g); }
+  return shr(mergeGeos(list));
+}
+const bandMats = {};
+function bandMat(col) { return bandMats[col] || (bandMats[col] = pmat(col, col === COPPER ? 0.8 : 0.1, col === COPPER ? 0.4 : 0.55)); }
+// a jacketed bullet: copper, fine turning marks, the six rifling grooves engraved along the bearing surface with
 // the barrel's twist, a knurled cannelure, and the lead core showing at the base (u = round the bullet, v = base to nose)
 let jacketMat = null;
 function jacket() {
@@ -270,48 +494,260 @@ function jacket() {
   jacketMat.userData.shared = true;
   return jacketMat;
 }
-const JACKETED = new Set(['bullet', 'hp', 'ap']);
-function projParts(art) {
-  if (projGeoCache[art]) return projGeoCache[art];
-  const col = SA.ART_COL[art] || '#c9823f';
-  const mat = new THREE.MeshStandardMaterial({ color: col, metalness: METAL_ART.has(art) ? 0.8 : 0.12, roughness: METAL_ART.has(art) ? 0.32 : 0.6 });
-  mat.userData.shared = true;
-  const out = [];
-  const shape = ART_SHAPE[art];
-  if (shape) {
-    const pts = smoothProfile(shape).map(p => new THREE.Vector2(p[0], p[1]));
-    const g = new THREE.LatheGeometry(pts, 56);
-    { const pp = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < pp.count; i++) uv.setY(i, pp.getY(i)); }
-    g.rotateZ(-Math.PI / 2); g.translate(-1, 0, 0); g.computeVertexNormals();
-    g.userData.shared = true; out.push([g, JACKETED.has(art) ? jacket() : mat]);
-    if (art === 'ap') {
-      // black-painted tip: the nose from 80% on, a hair proud of the jacket
-      const tp = smoothProfile(shape).filter(p => p[1] >= 0.78).map(p => new THREE.Vector2(p[0] * 1.012, p[1]));
-      tp.unshift(new THREE.Vector2(0, 0.78));
-      const tg = new THREE.LatheGeometry(tp, 56); tg.rotateZ(-Math.PI / 2); tg.translate(-1, 0, 0); tg.computeVertexNormals(); tg.userData.shared = true;
-      const tipMat = new THREE.MeshStandardMaterial({ color: '#1d1d1f', metalness: 0.4, roughness: 0.5 }); tipMat.userData.shared = true;
-      out.push([tg, tipMat]);
-    } else if (art === 'shell') {
-      const tipMat = new THREE.MeshStandardMaterial({ color: '#c9823f', metalness: 0.6, roughness: 0.45 }); tipMat.userData.shared = true;
-      const band = new THREE.CylinderGeometry(0.505, 0.505, 0.07, 56); band.rotateZ(-Math.PI / 2); band.translate(-0.72, 0, 0); band.userData.shared = true;
-      out.push([band, tipMat]);
+const JACKETED = new Set(['bullet', 'hp', 'ap', 'apg', 'api', 'fmj']);
+
+// ---- balls: equirectangular textures (pole up the model's y axis), seams worked out in 3D then flattened to the map
+function sphereUV(p) {
+  const th = Math.acos(Math.max(-1, Math.min(1, p[1])));
+  let u = Math.atan2(p[2], -p[0]) / (2 * Math.PI); if (u < 0) u += 1;
+  return [u, th / Math.PI];
+}
+const nrm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const add3 = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+function uvPath(g, w, h, pts, close, stroke) {
+  const U = pts.map(sphereUV);
+  for (let i = 1; i < U.length; i++) { if (U[i][0] - U[i - 1][0] > 0.5) U[i][0] -= 1; else if (U[i][0] - U[i - 1][0] < -0.5) U[i][0] += 1; }
+  for (const o of [-1, 0, 1]) {
+    g.beginPath(); U.forEach((q, i) => i ? g.lineTo((q[0] + o) * w, q[1] * h) : g.moveTo((q[0] + o) * w, q[1] * h));
+    if (close) g.closePath(); if (stroke) g.stroke(); else g.fill();
+  }
+}
+// the baseball / tennis ball seam: two lobes that wind round the sphere
+function seamCurve(n) {
+  const a = 1, b = 0.4, c = Math.sqrt(4 * a * b), R = a + b, out = [];
+  for (let i = 0; i <= n; i++) { const t = i / n * 2 * Math.PI; out.push([(a * Math.cos(t) + b * Math.cos(3 * t)) / R, c * Math.sin(2 * t) / R, (a * Math.sin(t) - b * Math.sin(3 * t)) / R]); }
+  return out;
+}
+function noiseDots(g, w, h, R, n, cols, rmax) {
+  for (let i = 0; i < n; i++) { g.fillStyle = cols[(R() * cols.length) | 0]; const r = 0.5 + R() * rmax; g.beginPath(); g.arc(R() * w, R() * h, r, 0, 7); g.fill(); }
+}
+const ballTex = {};
+function baseballTex() {
+  return ballTex.baseball || (ballTex.baseball = canvasTex(1024, 512, (g, w, h) => {
+    const R = Phys.rng('baseball');
+    g.fillStyle = '#efeadc'; g.fillRect(0, 0, w, h);
+    noiseDots(g, w, h, R, 2600, ['rgba(120,100,70,.10)', 'rgba(255,255,255,.18)', 'rgba(150,120,80,.08)'], 2.2);
+    const pts = seamCurve(240);
+    g.strokeStyle = 'rgba(110,80,50,.55)'; g.lineWidth = 2.2; uvPath(g, w, h, pts, false, true);
+    g.strokeStyle = '#b0231c'; g.lineWidth = 3.4; g.lineCap = 'round';
+    for (let i = 1; i < pts.length - 1; i += 2) {
+      const P = pts[i], T = nrm([pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1], pts[i + 1][2] - pts[i - 1][2]]), S = nrm(crs(P, T));
+      const a = nrm(add3(add3(P, S, 0.052), T, 0.016)), b = nrm(add3(add3(P, S, -0.052), T, -0.016));
+      uvPath(g, w, h, [a, b], false, true);
     }
-    const f = FINS[art];
-    if (f) {
-      const finMat = art === 'arrow' || art === 'dart' || art === 'bolt' || art === 'pubdart'
-        ? new THREE.MeshStandardMaterial({ color: art === 'pubdart' ? '#2a6fdb' : '#d8443a', roughness: 0.7, side: THREE.DoubleSide })
-        : new THREE.MeshStandardMaterial({ color: shadeHex(col, -0.3), metalness: 0.5, roughness: 0.5 });
-      finMat.userData.shared = true;
-      for (let i = 0; i < (art === 'arrow' || art === 'bolt' ? 3 : 4); i++) {
-        const n = art === 'arrow' || art === 'bolt' ? 3 : 4;
-        const g2 = new THREE.BoxGeometry(f[0], f[1] / 2, f[2]); g2.translate(-1 + f[0] / 2 + 0.01, f[1] / 4, 0); g2.rotateX(i / n * Math.PI * 2 + Math.PI / 4); g2.userData.shared = true;
-        out.push([g2, finMat]);
+  }));
+}
+function tennisTex() {
+  return ballTex.tennis || (ballTex.tennis = canvasTex(1024, 512, (g, w, h) => {
+    const R = Phys.rng('tennis');
+    g.fillStyle = '#c4d82a'; g.fillRect(0, 0, w, h);
+    noiseDots(g, w, h, R, 7000, ['rgba(255,255,170,.22)', 'rgba(110,130,10,.22)', 'rgba(230,240,120,.2)'], 1.6);
+    for (let i = 0; i < 2200; i++) { g.strokeStyle = 'rgba(235,245,150,.18)'; g.lineWidth = 0.8; const x = R() * w, y = R() * h, a = R() * 6.28; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 5, y + Math.sin(a) * 5); g.stroke(); }
+    const pts = seamCurve(260);
+    for (const [off, col, k] of [[0.06, 'rgba(70,90,0,.55)', 1], [0.045, '#f3f3e6', 1]]) {
+      g.fillStyle = col;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const P = pts[i], Q = pts[i + 1], T = nrm([Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]]), S = nrm(crs(P, T));
+        uvPath(g, w, h, [nrm(add3(P, S, off)), nrm(add3(Q, S, off)), nrm(add3(Q, S, -off)), nrm(add3(P, S, -off))], true, false);
       }
     }
-  } else if (art === 'brick') { const g = new THREE.BoxGeometry(1, 1, 1.5); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
-  else if (art === 'puck') { const g = new THREE.CylinderGeometry(0.5, 0.5, 1, 40); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
-  else if (art === 'rock') { const g = new THREE.DodecahedronGeometry(0.5, 0); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
-  else { const g = new THREE.SphereGeometry(0.5, 40, 24); g.translate(-0.5, 0, 0); g.userData.shared = true; out.push([g, mat]); }
+    noiseDots(g, w, h, R, 1800, ['rgba(255,255,255,.25)', 'rgba(210,210,190,.25)'], 1.4);
+  }));
+}
+function cricketTex(bump) {
+  const key = bump ? 'cricketB' : 'cricket';
+  return ballTex[key] || (ballTex[key] = canvasTex(1024, 512, (g, w, h) => {
+    const R = Phys.rng('cricket');
+    if (bump) { g.fillStyle = '#707070'; g.fillRect(0, 0, w, h); g.fillStyle = '#ffffff'; g.fillRect(0, h * 0.5 - 4, w, 8); return; }
+    g.fillStyle = '#a3201f'; g.fillRect(0, 0, w, h);
+    noiseDots(g, w, h, R, 3600, ['rgba(60,5,5,.16)', 'rgba(220,90,70,.14)', 'rgba(90,15,10,.12)'], 2.2);
+    g.fillStyle = '#4e0a0a'; g.fillRect(0, h * 0.5 - 3, w, 6);
+    g.strokeStyle = '#eee3cd'; g.lineWidth = 2.6; g.lineCap = 'round';
+    const circ = (lat, i, n) => { const a = i / n * 2 * Math.PI; return [Math.cos(a) * Math.cos(lat), Math.sin(lat), Math.sin(a) * Math.cos(lat)]; };
+    for (const lat of [-0.12, -0.075, 0.075, 0.12]) for (let i = 0; i < 150; i++) {
+      const a = circ(lat - 0.012, i, 150), b = circ(lat + 0.012, i + 0.4, 150);
+      uvPath(g, w, h, [a, b], false, true);
+    }
+  }));
+}
+function golfTex(bump) {
+  const key = bump ? 'golfB' : 'golf';
+  return ballTex[key] || (ballTex[key] = canvasTex(1024, 512, (g, w, h) => {
+    g.fillStyle = bump ? '#ffffff' : '#f6f5ef'; g.fillRect(0, 0, w, h);
+    const N = 380, ga = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const y = 1 - 2 * (i + 0.5) / N, r = Math.sqrt(1 - y * y), a = i * ga;
+      const th = Math.acos(y), cx = (a / (2 * Math.PI) % 1) * w, cy = th / Math.PI * h;
+      const ang = 0.052, ry = ang * h / Math.PI, rx = Math.min(ang * w / (2 * Math.PI) / Math.max(Math.sin(th), 0.08), w * 0.2);
+      for (const o of [-w, 0, w]) {
+        g.save(); g.translate(cx + o, cy); g.scale(rx, ry);
+        const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+        if (bump) { gr.addColorStop(0, '#000'); gr.addColorStop(0.75, '#555'); gr.addColorStop(1, '#fff'); } else { gr.addColorStop(0, 'rgba(0,0,0,.10)'); gr.addColorStop(0.8, 'rgba(0,0,0,.20)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); }
+        g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 1, 0, 7); g.fill(); g.restore();
+      }
+    }
+  }));
+}
+function ironTex() {
+  return ballTex.iron || (ballTex.iron = canvasTex(1024, 512, (g, w, h) => {
+    const R = Phys.rng('iron');
+    g.fillStyle = '#2d2d30'; g.fillRect(0, 0, w, h);
+    noiseDots(g, w, h, R, 5200, ['rgba(95,95,100,.30)', 'rgba(10,10,12,.40)', 'rgba(120,70,40,.16)'], 2.4);
+    noiseDots(g, w, h, R, 60, ['rgba(110,60,35,.22)'], 14);
+    g.strokeStyle = 'rgba(150,150,155,.35)'; g.lineWidth = 3;
+    for (const x of [0, w / 2, w]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  }));
+}
+function leadTex() {
+  return ballTex.lead || (ballTex.lead = canvasTex(512, 256, (g, w, h) => {
+    const R = Phys.rng('leadball');
+    g.fillStyle = '#82878e'; g.fillRect(0, 0, w, h);
+    noiseDots(g, w, h, R, 1200, ['rgba(70,74,82,.35)', 'rgba(175,180,188,.25)', 'rgba(55,58,66,.25)'], 3);
+    g.strokeStyle = 'rgba(190,195,200,.35)'; g.lineWidth = 2;
+    for (const x of [0, w / 2, w]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  }));
+}
+function iceTex() {
+  return ballTex.ice || (ballTex.ice = canvasTex(512, 256, (g, w, h) => {
+    const R = Phys.rng('hail');
+    g.fillStyle = '#cfe8f7'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) { const x = R() * w, y = R() * h, r = 8 + R() * 40; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
+    for (let r = 20; r < 120; r += 18 + R() * 8) { g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 2 + R() * 3; g.beginPath(); g.arc(w * 0.3, h * 0.5, r, 0, 7); g.stroke(); }
+  }));
+}
+function fleshTex(base, spots, n) {
+  return canvasTex(256, 128, (g, w, h) => {
+    const R = Phys.rng('flesh' + base);
+    g.fillStyle = base; g.fillRect(0, 0, w, h);
+    noiseDots(g, w, h, R, n, spots, 1.8);
+  });
+}
+function threadTex() {
+  const t = canvasTex(64, 64, (g, w, h) => {
+    g.fillStyle = '#b4bac0'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(40,44,50,.55)'; g.lineWidth = 6; for (let i = -1; i < 3; i++) { g.beginPath(); g.moveTo(0, i * 32 + 10); g.lineTo(64, i * 32 - 10 + 24); g.stroke(); }
+    g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 3; for (let i = -1; i < 3; i++) { g.beginPath(); g.moveTo(0, i * 32 + 22); g.lineTo(64, i * 32 + 2 + 24); g.stroke(); }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 12);
+  return t;
+}
+// lumpy solids (hail, stone, potato, fragments)
+function lumpy(geo, amp, sx, sy, sz, seed) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = Math.sin(x * 9.1 + seed) * Math.cos(y * 7.3 + z * 4.1 + seed * 1.7) + 0.5 * Math.sin(z * 13.7 + x * 5.3 + seed * 2.3);
+    const k = 1 + amp * n; p.setXYZ(i, x * k * sx, y * k * sy, z * k * sz);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+let sphereG = null;
+function sphereGeo() { return sphereG || (sphereG = shr(new THREE.SphereGeometry(0.5, 48, 32).translate(-0.5, 0, 0))); }
+function sph(mat, geo) { return [[geo || sphereGeo(), mat]]; }
+const BUILD = {
+  ball: () => sph(pmat('#b4bac1', 0.72, 0.24)),
+  bb: () => sph(pmat('#cf8a52', 0.8, 0.26)),
+  bbw: () => sph(new THREE.MeshPhysicalMaterial({ color: '#f5f5ef', roughness: 0.28, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.25 })),
+  paintball: () => sph(new THREE.MeshPhysicalMaterial({ map: canvasTex(256, 128, (g, w, h) => { g.fillStyle = '#e63e8c'; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(255,255,255,.55)'; g.fillRect(0, h / 2 - 1.5, w, 3); g.fillStyle = 'rgba(255,180,215,.25)'; g.fillRect(0, h / 2 - 7, w, 3); }), roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 })),
+  shotball: () => sph(pmat('#9aa0a7', 0.6, 0.38)),
+  leadball: () => sph(pmat('#ffffff', 0.55, 0.55, { map: leadTex() })),
+  alball: () => sph(pmat('#cdd2d8', 0.75, 0.3)),
+  shotput: () => sph(pmat('#b0b6bd', 0.72, 0.2)),
+  cannonball: () => sph(pmat('#ffffff', 0.5, 0.72, { map: ironTex() })),
+  baseball: () => sph(pmat('#ffffff', 0, 0.78, { map: baseballTex() })),
+  tennis: () => sph(pmat('#ffffff', 0, 1, { map: tennisTex() })),
+  cricket: () => sph(pmat('#ffffff', 0, 0.42, { map: cricketTex(false), bumpMap: cricketTex(true), bumpScale: 2.2 })),
+  golf: () => sph(pmat('#ffffff', 0, 0.32, { map: golfTex(false), bumpMap: golfTex(true), bumpScale: 3 })),
+  hail: () => sph(new THREE.MeshPhysicalMaterial({ map: iceTex(), color: '#eaf6ff', roughness: 0.22, metalness: 0, transparent: true, opacity: 0.86, clearcoat: 0.8 }), shr(lumpy(new THREE.SphereGeometry(0.5, 40, 28), 0.035, 1, 1, 1, 3).translate(-0.5, 0, 0))),
+  stone: () => sph(pmat('#b9b09b', 0, 0.95, { flatShading: true, map: fleshTex('#b9b09b', ['rgba(90,84,70,.35)', 'rgba(230,224,205,.3)', 'rgba(60,56,48,.3)'], 900) }), shr(lumpy(new THREE.IcosahedronGeometry(0.5, 2), 0.09, 1, 0.95, 0.97, 5).translate(-0.5, 0, 0))),
+  potato: () => sph(pmat('#ffffff', 0, 0.85, { map: fleshTex('#b89a68', ['rgba(80,55,25,.45)', 'rgba(210,180,130,.35)', 'rgba(60,40,15,.3)'], 500) }), shr(lumpy(new THREE.SphereGeometry(0.5, 32, 22), 0.07, 1, 0.84, 0.8, 8).translate(-0.5, 0, 0))),
+  rock: () => [[shr(new THREE.DodecahedronGeometry(0.5, 0).translate(-0.5, 0, 0)), pmat('#6b5a4a', 0.1, 0.9)]],
+  // fragments and wreckage: ragged steel shards
+  frag: () => [[shr(lumpy(new THREE.IcosahedronGeometry(0.5, 1), 0.28, 1, 0.55, 0.8, 11).translate(-0.5, 0, 0)), pmat('#8a8f96', 0.8, 0.45, { flatShading: true })]],
+  brick: () => { const g = shr(new THREE.BoxGeometry(1, 1, 1.5).translate(-0.5, 0, 0)); return [[g, pmat('#ffffff', 0, 0.95, { map: fleshTex('#b5523b', ['rgba(60,20,10,.35)', 'rgba(220,130,100,.3)', 'rgba(40,10,5,.4)'], 1400) })]]; },
+  puck: () => { const g = shr(new THREE.CylinderGeometry(0.5, 0.5, 1, 44).rotateZ(Math.PI / 2).translate(-0.5, 0, 0)); return [[g, pmat('#17181a', 0, 0.82)]]; },
+  // 12 ga shot column in its wad: a red plastic cup, lead shot filling it and standing out of the mouth
+  shotshell: () => {
+    const cup = lathe([V2(0, 0), V2(0.5, 0), V2(0.5, 0.34), V2(0.45, 0.36), V2(0.45, 0.1), V2(0, 0.1)], 40);
+    const list = []; const sp = new THREE.SphereGeometry(0.13, 8, 6);
+    for (let j = 0; j < 6; j++) {
+      const yy = 0.16 + j * 0.14, ring = j < 4 ? 0.27 : j === 4 ? 0.2 : 0, k = ring ? 6 : 1;
+      for (let i = 0; i < k; i++) { const a = i / k * Math.PI * 2 + j * 0.5; list.push(sp.clone().translate(yy - 1 + 0.02, Math.cos(a) * ring * (j === 5 ? 0 : 1), Math.sin(a) * ring)); }
+      if (ring) list.push(sp.clone().translate(yy - 1 + 0.02, 0, 0));
+    }
+    return [[cup, pmat('#b3262b', 0, 0.5)], [shr(mergeGeos(list)), pmat('#868b92', 0.8, 0.36)]];
+  },
+  beanbag: () => [[shr(new THREE.SphereGeometry(0.5, 28, 18).scale(1, 0.95, 0.95).translate(-0.5, 0, 0)), pmat('#ffffff', 0, 0.95, { map: canvasTex(128, 64, (g, w, h) => { g.fillStyle = '#d9761c'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(90,40,0,.35)'; g.lineWidth = 1; for (let x = 0; x < w; x += 4) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += 4) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } g.fillStyle = '#f2f0e8'; g.fillRect(0, h / 2 - 3, w, 6); }) })]],
+  lgg: () => [[lathe(PROFILES.slug.map(p => V2(p[0], p[1])), 40), new THREE.MeshPhysicalMaterial({ color: '#cfe4ee', roughness: 0.1, metalness: 0, transparent: true, opacity: 0.55, clearcoat: 1 })]],
+  // a lost M8 bolt: hex head at the back, threaded shank, chamfered tip
+  bolt2: () => {
+    const m = pmat('#ffffff', 0.9, 0.34, { map: threadTex() }), hm = pmat('#aab0b6', 0.9, 0.3);
+    const shaft = lathe([V2(0, 0.12), V2(0.5, 0.12), V2(0.5, 0.96), V2(0.4, 1), V2(0, 1)], 24);
+    const head = shr(new THREE.CylinderGeometry(0.92, 0.92, 0.12, 6).rotateZ(-Math.PI / 2).translate(-0.94, 0, 0));
+    return [[shaft, m], [head, hm]];
+  },
+  // a plucked chicken, breast first: body, folded wings, two drumsticks trailing, a neck stump
+  chicken: () => {
+    const sk = pmat('#ffffff', 0, 0.55, { map: fleshTex('#e8c98f', ['rgba(190,140,90,.35)', 'rgba(255,230,190,.4)', 'rgba(160,110,70,.25)'], 900) });
+    const list = [];
+    list.push(new THREE.SphereGeometry(0.5, 32, 20).scale(0.94, 0.82, 0.82).translate(-0.47, 0, 0));
+    for (const s of [1, -1]) {
+      list.push(new THREE.SphereGeometry(0.2, 14, 10).scale(1.5, 0.55, 0.7).rotateY(s * 0.3).translate(-0.4, 0.05, s * 0.42));
+      list.push(new THREE.CylinderGeometry(0.1, 0.16, 0.42, 12).rotateZ(Math.PI / 2 + 0.25).rotateX(s * 0.35).translate(-0.8, -0.1, s * 0.22));
+      list.push(new THREE.CylinderGeometry(0.045, 0.06, 0.3, 8).rotateZ(Math.PI / 2 - 0.1).rotateX(s * 0.4).translate(-0.98, -0.16, s * 0.3));
+    }
+    list.push(new THREE.CylinderGeometry(0.07, 0.1, 0.18, 10).rotateZ(-Math.PI / 2 - 0.5).translate(-0.12, 0.28, 0));
+    return [[shr(mergeGeos(list)), sk]];
+  },
+  // an M67 grenade: smooth steel sphere, fuze neck, spoon lever and pull ring
+  grenade: () => {
+    const body = pmat('#4b5331', 0.35, 0.55), steel = pmat('#a0a6ac', 0.9, 0.3);
+    const lever = new THREE.BoxGeometry(0.06, 0.5, 0.18).translate(-0.5, 0.06, 0.45);
+    return [[shr(new THREE.SphereGeometry(0.5, 32, 22).translate(-0.5, 0, 0)), body], [shr(new THREE.CylinderGeometry(0.14, 0.14, 0.24, 14).translate(-0.5, 0.55, 0)), steel], [shr(lever), steel], [shr(new THREE.TorusGeometry(0.1, 0.018, 6, 14).translate(-0.5, 0.72, 0.06)), steel]];
+  },
+  slap: () => {
+    const P = smoothProfile('ogive');
+    const sabot = new THREE.MeshPhysicalMaterial({ color: '#e0a23a', roughness: 0.2, metalness: 0, transparent: true, opacity: 0.4, depthWrite: false, clearcoat: 0.6 });
+    shr(sabot);
+    const core = lathe([V2(0, 0.08), V2(0.33, 0.08), V2(0.33, 0.7)].concat(nose(0.7, 0.97, 0.33, 0, 0.9, 12).map(p => V2(p[0], p[1]))), 40);
+    return [[lathe(P.map(p => V2(p[0], p[1])), 56), sabot], [core, pmat('#14161a', 0.6, 0.35)]];
+  },
+};
+BUILD.debris = BUILD.frag;
+function buildShaped(art, shape) {
+  const lk = LOOK[art] || {};
+  const col = lk.col || SA.ART_COL[art] || '#c9823f';
+  const met = lk.met != null ? lk.met : METAL_ART.has(art) ? 0.8 : 0.12, rough = lk.rough != null ? lk.rough : METAL_ART.has(art) ? 0.32 : 0.6;
+  const mat = pmat(col, met, rough);
+  const out = [];
+  const P = smoothProfile(shape);
+  const g = lathe(P.map(p => V2(p[0], p[1])), 56);
+  out.push([g, JACKETED.has(art) ? jacket() : mat]);
+  if (lk.tip) out.push([slice(P, lk.tip[0], 1, 1.012), pmat(lk.tip[1], 0.45, 0.45)]);
+  for (const b of lk.bands || []) out.push([slice(P, b[0], b[1], 1.012), bandMat(b[2])]);
+  const tr = TRAP[art];
+  if (tr) out.push([finSet(tr), pmat(shadeHex(col, -0.3).getStyle(), 0.5, 0.5, { side: THREE.DoubleSide })]);
+  const wg = WINGS[art];
+  if (wg) out.push([wingSet(wg), pmat(shadeHex(col, -0.15).getStyle(), 0.4, 0.5, { side: THREE.DoubleSide })]);
+  const f = FINS[art];
+  if (f) {
+    const finMat = pmat(art === 'pubdart' ? '#2a6fdb' : '#d8443a', 0, 0.7, { side: THREE.DoubleSide });
+    const n = art === 'arrow' || art === 'bolt' ? 3 : 4;
+    for (let i = 0; i < n; i++) {
+      const g2 = new THREE.BoxGeometry(f[0], f[1] / 2, f[2]); g2.translate(-1 + f[0] / 2 + 0.01, f[1] / 4, 0); g2.rotateX(i / n * Math.PI * 2 + Math.PI / 4); shr(g2);
+      out.push([g2, finMat]);
+    }
+  }
+  return out;
+}
+function projParts(art) {
+  if (projGeoCache[art]) return projGeoCache[art];
+  let out;
+  if (BUILD[art]) out = BUILD[art]();
+  else if (ART_SHAPE[art]) out = buildShaped(art, ART_SHAPE[art]);
+  else { const g = shr(new THREE.SphereGeometry(0.5, 40, 24).translate(-0.5, 0, 0)); out = [[g, pmat(SA.ART_COL[art] || '#c9823f', METAL_ART.has(art) ? 0.8 : 0.12, METAL_ART.has(art) ? 0.32 : 0.6)]]; }
   return (projGeoCache[art] = out);
 }
 function makeProjMesh(art) {
@@ -389,10 +825,11 @@ export function createView(canvas) {
   // holes opening over time: a blast hole grows as the shock runs through the solid (r = (E t^2 / rho)^(1/5)), a burnt
   // or melted one more slowly; rubble breaks off as the edge reaches it
   let GROW = new Map(), growing = new Set(), lastProg = null;
-  function growOf(h, p, shot) {
+  // prog.fresh(shot): the holes of this round's shots open on screen; older ones are simply there
+  function growOf(h, p, prog) {
     let g = GROW.get(h);
     if (g) return g;
-    if (!fxLive || h.shot !== shot || !(h.kind === 'blast' || h.kind === 'vapor' || h.kind === 'melt' || h.kind === 'burn')) return null;
+    if (!fxLive || replaying || !(prog.fresh ? prog.fresh(h.shot) : h.shot === prog.shot) || !(h.kind === 'blast' || h.kind === 'vapor' || h.kind === 'melt' || h.kind === 'burn')) return null;
     let full, aF;
     if (h.kind === 'melt' || h.kind === 'burn') { full = 1.6; aF = 0.9; }
     else {
@@ -404,6 +841,16 @@ export function createView(canvas) {
     if (!isFinite(h.r) || !(full > 0) || !isFinite(full) || !isFinite(aF)) return null;
     g = { h, age: 0, full, aF: reduceM ? 0.15 : aF, f: 0, rim: h.kind === 'vapor' ? 1 : h.kind === 'melt' ? 0.8 : h.kind === 'blast' ? 0.3 : 0, rimNow: 0, cool: 0, pend: [], done: false };
     g.rimNow = g.rim;
+    // a wall gives way only once the fire has reached it and pushed on it a moment; until then the fire spreads over it
+    if ((h.kind === 'blast' || h.kind === 'vapor') && h.W > 0 && p.poly && p.poly.length > 2) {
+      const W = h.W, rfB = (env.vac ? 0.8 : 1.5) * Math.cbrt(W), tfB = Math.sqrt(1.2 / 4.184e6) * Math.pow(rfB, 2.5) / Math.sqrt(W);
+      const d = Phys.pip(p.poly, h.x, h.y) ? 0 : Phys.polyNear(p.poly, h.x, h.y).d;
+      const tau = tfB * (Math.min(3, Math.pow(d / rfB, d < rfB ? 2.5 : 2)) + 0.3);
+      const aFb = reduceM ? 0.2 : clamp(0.34 + 0.11 * Math.log10(1 + W), 0.34, 1.25);
+      const delay = env.manual ? tau : tau * aFb / tfB * full / g.aF;
+      if (isFinite(delay) && delay > 0) g.age = -delay;
+    }
+    g.tk = mkTrack(); trRec(g.tk, FR - 1, growVals(g));
     GROW.set(h, g); growing.add(g);
     return g;
   }
@@ -412,7 +859,7 @@ export function createView(canvas) {
     for (const g of growing) {
       if (!g.done) {
         g.age += env.manual ? dS / env.F : dS * g.full / g.aF;
-        const x = Math.min(1, g.age / g.full);
+        const x = clamp(g.age / g.full, 0, 1);
         g.f = g.h.kind === 'melt' || g.h.kind === 'burn' ? Math.sqrt(x) : Math.pow(x, 0.4);
         if (x >= 1) { g.done = true; g.f = 1; }
       } else {
@@ -474,7 +921,9 @@ export function createView(canvas) {
     const twin = (M, L, rig) => {
       const m = reg(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, color: '#ffffff' }));
       applyLook(m, L);
-      if (M && M.U) addDamage(m, rig ? M.U : Object.assign({}, M.U, { uRigI: { value: IDENT } }));
+      // a piece carrying the structure on beyond the slice draws the walls of holes only outside the slice's own slab
+      // (inside it, the slice part draws them)
+      if (M && M.U) addDamage(m, rig ? M.U : Object.assign({}, M.U, { uRigI: { value: IDENT }, uZr: { value: new THREE.Vector2(-1e9, 1e9) }, uZx: { value: M.U.uZr.value } }));
       m.userData.uk = (rig ? 'r' : 's') + meshes.indexOf(M);
       return m;
     };
@@ -495,6 +944,7 @@ export function createView(canvas) {
       styleOf: (M, L) => { if (!M) return; worldUV(M.mesh.geometry); applyLook(M.mat, L); M.col0 = '#' + M.mat.color.getHexString(); },
       ext(M, geo, L, o = {}) {
         if (!M) return null;
+        M.ext = true;
         const mat = Array.isArray(L) ? L.map(x => twin(M, x, false)) : twin(M, L, false);
         const m = put(geo, mat, o); xgroup.add(m);
         if (o.cap) { geo.computeBoundingBox(); const bb = geo.boundingBox; kit.cap(o.cap, o.capLook || (Array.isArray(L) ? L[0] : L), bb.min.z, bb.max.z, o.prio || 0); }
@@ -519,6 +969,18 @@ export function createView(canvas) {
         return m;
       },
       add(geo, L) { const m = put(geo, plain(L), { shadow: !lit(L) }); xgroup.add(m); return m; },
+      // a whole object built around the slice (a car, a tank, an aircraft, a tree): drawn twice, clipped to what lies
+      // in front of and behind the slice's slab (|z| > half, default depth / 2), so the slice's own section shows in
+      // between. Static scenery: no damage. L may be an array for a multi-material geometry (its groups).
+      around(geo, L, o = {}) {
+        const h = o.half != null ? o.half : depth / 2, out = [];
+        for (const s of [1, -1]) {
+          const plane = new THREE.Plane(new V3(0, 0, s), -h);
+          const mk = x => { const m = plain(x, { double: o.double !== false }); m.userData.clip = [plane]; m.clippingPlanes = [plane]; return m; };
+          const m = put(geo, Array.isArray(L) ? L.map(mk) : mk(L), o); xgroup.add(m); out.push(m);
+        }
+        return out;
+      },
       sign(key, text, bg, fg, x, y, z, w, h, facing, o = {}) {
         const tx = DT.sign(key, text, bg, fg, o.w || 256, o.h || 96, o.font);
         const g = new THREE.PlaneGeometry(w, h);
@@ -553,7 +1015,7 @@ export function createView(canvas) {
     const f4 = v => (+v).toFixed(4);
     const tex = x => x ? (x.source ? x.source.uuid : x.uuid) + '@' + [x.repeat.x, x.repeat.y, x.offset.x, x.offset.y, x.rotation].map(f4).join(',') : '';
     const sig = (o, m) => [o.renderOrder, o.castShadow, o.receiveShadow, o.frustumCulled, o.visible, Object.keys(o.geometry.attributes).sort().join(','),
-      m.type, m.userData.uk || 'own' + m.uuid, tex(m.map), tex(m.emissiveMap), tex(m.normalMap), tex(m.roughnessMap), m.color ? m.color.getHexString() : '',
+      m.type, m.userData.uk || 'own' + m.uuid, (m.userData.clip || []).map(q => q.normal.z + ':' + q.constant).join(';'), tex(m.map), tex(m.emissiveMap), tex(m.normalMap), tex(m.roughnessMap), m.color ? m.color.getHexString() : '',
       f4(m.roughness), f4(m.metalness), m.emissive ? m.emissive.getHexString() : '', f4(m.emissiveIntensity || 0), m.side, m.transparent, f4(m.opacity),
       f4(m.alphaTest), m.depthWrite, m.depthTest, m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits, m.flatShading, m.vertexColors].join('|');
     const parents = [xgroup].concat(meshes.map(M => M.mesh));
@@ -588,8 +1050,27 @@ export function createView(canvas) {
       }
     }
   }
+  // each part's section polygon and depth for the damage shader (hole walls are drawn only inside the solid)
+  function polyTex() {
+    const recs = meshes.filter(M => M.U);
+    const w = Math.max(1, ...recs.map(M => Math.ceil(M.p.poly.length / 2))), h = Math.max(1, recs.length);
+    const data = new Float32Array(w * h * 4);
+    recs.forEach((M, row) => {
+      const P = M.p.poly;
+      for (let i = 0; i < P.length; i++) { const o = (row * w + (i >> 1)) * 4 + (i & 1) * 2; data[o] = P[i][0]; data[o + 1] = P[i][1]; }
+      M.U.uPolyRow.value = row; M.U.uPolyN.value = P.length;
+      const g = M.mesh.geometry; g.computeBoundingBox();
+      const m = Math.max(1e-4, (g.boundingBox.max.z - g.boundingBox.min.z) * 0.002);
+      M.U.uZr.value.set(g.boundingBox.min.z - m, g.boundingBox.max.z + m);
+    });
+    const old = POLY.value;
+    POLY.value = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+    POLY.value.needsUpdate = true;
+    for (const M of recs) M.U.uPolyTex = POLY;
+    old.dispose();
+  }
   function setTarget(t) {
-    T = t; cutApplied = null;
+    T = t; cutApplied = null; LZ.reset();
     clearGroup(tgroup); clearGroup(dgroup); clearGroup(xgroup); xmats = []; xcaps = []; dressView = null; dressed = false; groundY = null; groundCol = null; setMotes(null); preview(null); dcapWin = null; dcap.visible = false; lastVis = null; clearPaths(); clearFx(); clearProj(); clearRubble();
     tubes.clear(); petalMeshes.clear(); meshes = []; rigs = new Map(); people = new Map(); if (tagBox) tagBox.textContent = ''; heatBorn.clear(); solid = null; GROW = new Map(); growing.clear(); lastProg = null;
     const w = t.world, V = w.view, vw = V[2] - V[0], vh = V[3] - V[1];
@@ -628,13 +1109,16 @@ export function createView(canvas) {
       const th = Phys.therm(p);
       meshes.push({ p, mesh, mat: mm.mat, U, op0: mm.op, col0: mm.col, rough0: mm.rough, transp: mm.transp, plate: t.src === 'bench' ? t.plates[p.i] : null, planes: tubeOK ? partPlanes(p.poly) : [], tubeOK, tubeMat: null, petalMat: null,
         rig, hk: k === 'metal' ? 2 : th.burn ? 1 : 0, heat: [] });
+      if (U) U.uLKind.value = k === 'metal' ? 2 : th.burn ? 1 : 0;
     }
+    polyTex();
     for (const M of meshes) M.spentFx = !!M.p.spent;
     for (const rig of rigs.values()) initRig(rig);
     buildPeople();
     buildSolid();
+    WR.prepare([]);
     if (dressOn && t.src !== 'bench' && !t.edited && t.def && DIORAMAS[t.def.id]) {
-      try { DIORAMAS[t.def.id](dressKit(t)); compactDress(); dressed = true; }
+      try { DIORAMAS[t.def.id](dressKit(t)); compactDress(); dressed = true; WR.prepare(breakables()); }
       catch (e) { console.warn('diorama failed', e); clearGroup(xgroup); xmats = []; xcaps = []; dressView = null; for (const M of meshes) if (M.mesh.geometry.drawRange.count === 0) M.mesh.geometry.setDrawRange(0, Infinity); }
     }
     // goal zone
@@ -743,7 +1227,7 @@ export function createView(canvas) {
       if (M.tubeMat) { M.tubeMat.clippingPlanes = M.planes.concat(planes); M.tubeMat.needsUpdate = true; M.endMat.clippingPlanes = M.tubeMat.clippingPlanes; M.endMat.needsUpdate = true; }
       if (M.petalMat) { M.petalMat.clippingPlanes = planes; M.petalMat.needsUpdate = true; }
     }
-    for (const m of xmats) { m.clippingPlanes = planes; m.needsUpdate = true; }
+    for (const m of xmats) { m.clippingPlanes = (m.userData.clip || []).concat(planes); m.needsUpdate = true; }
     for (const c of tgroup.children) if (c.userData.goal) { c.material.clippingPlanes = planes; c.material.needsUpdate = true; c.children[0].material.clippingPlanes = planes; c.children[0].material.needsUpdate = true; }
     warm();
   }
@@ -800,7 +1284,7 @@ export function createView(canvas) {
       const seed = it => ((Math.abs(it.x * 12.9898 + it.y * 78.233 + (it.z || 0) * 37.719) * 437.585) % 1) * 61;
       for (const h of p.holes) {
         if (s >= NS) break; if (prog(h) < 1 || !isFinite(h.x) || !isFinite(h.y) || !(h.r >= 0)) continue;
-        const melt = h.kind === 'melt' || h.kind === 'burn', g = growOf(h, p, prog.shot);
+        const melt = h.kind === 'melt' || h.kind === 'burn', g = growOf(h, p, prog);
         if (g && g.f <= 0) continue;
         SK[s].set(melt ? 0.07 : h.kind ? jagB : 0.1, melt ? 2 : 1, seed(h), g ? (g.done ? g.rimNow : g.rim) : 0); SP[s++].set(h.x, h.y, h.z || 0, Math.min(g ? h.r * g.f : h.r, 1e4));
       }
@@ -840,7 +1324,7 @@ export function createView(canvas) {
     // a reactive tile that went off is gone: show it bursting into pieces once
     for (const M of meshes) {
       if (!M.p.spent) { M.spentFx = false; continue; }
-      if (!M.spentFx && prog(M.p.spent) >= 1) { M.spentFx = true; if (fxLive) shatterPart(M.p, { spread: 25, glow: 0.6 }); }
+      if (!M.spentFx && prog(M.p.spent) >= 1) { M.spentFx = true; if (fxLive && !replaying) shatterPart(M.p, { spread: 25, glow: 0.6 }); }
     }
   }
   // glow: each hot spot cools from its peak; spots from a fuel fire stay hot while it burns
@@ -850,8 +1334,8 @@ export function createView(canvas) {
       if (!M.U) continue;
       let n = 0;
       for (const h of M.heat) {
-        let b = heatBorn.get(h); if (b == null) { b = fxLive ? now : now - 6e4; heatBorn.set(h, b); }
-        const age = (now - b) / 1000, hold = h.src === 'fire' ? 8 : 0, tau = h.src === 'fire' ? 5 : h.src === 'hit' ? 3.5 : 2.5;
+        let b = heatBorn.get(h); if (b == null) { b = fxLive && !replaying ? now : now - 6e4; heatBorn.set(h, b); }
+        const age = Math.max(0, now - b) / 1000, hold = h.src === 'fire' ? 8 : 0, tau = h.src === 'fire' ? 5 : h.src === 'hit' ? 3.5 : 2.5;
         const fr = h.src === 'blast' && age < 30 ? FX.front(h.x, h.y, h.z || 0) : 1;
         if (fr <= 0.02) continue;
         if (fr < 1) hot = true;
@@ -862,6 +1346,104 @@ export function createView(canvas) {
       M.U.uNH.value = n;
     }
     return hot;
+  }
+
+  // ---------------------------------------------------------------- fire against walls
+  // a fireball does not go through a wall still standing: for 128 directions round the blast (in the section, where
+  // the parts are), the first walls each ray meets, how deep they run, and the holes that open in them as it burns
+  const RT_N = 128, RT_K = 4;
+  function reachInit(B) {
+    if (!T || !T.world || !meshes.length || !(B.rf > 0) || !isFinite(B.rf)) return null;
+    const cx = B.x, cy = B.y, minD = 0.2 * B.rf, cand = [];
+    for (const M of meshes) {
+      const p = M.p;
+      if (M.person || p.ghost || p.gone || p.m.gas || p.spent || !p.poly || p.poly.length < 3 || (p.raw && p.raw.who)) continue;
+      const b = p.bbox; if (Math.hypot(b[2] - b[0], b[3] - b[1]) < minD) continue;
+      if (Phys.pip(p.poly, cx, cy)) continue;
+      cand.push({ M, zr: M.ext ? [-1e9, 1e9] : M.U ? [M.U.uZr.value.x, M.U.uZr.value.y] : [p.zc - p.zw / 2, p.zc + p.zw / 2] });
+    }
+    if (!cand.length) return null;
+    const bins = [];
+    for (let i = 0; i < RT_N; i++) {
+      const a = ((i + 0.5) / RT_N - 0.5) * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a), list = [];
+      for (const c of cand) {
+        const P = c.M.p.poly; let best = Infinity;
+        for (let j = 0, k = P.length - 1; j < P.length; k = j++) {
+          const ax = P[k][0], ay = P[k][1], ex = P[j][0] - ax, ey = P[j][1] - ay, den = dx * ey - dy * ex;
+          if (Math.abs(den) < 1e-14) continue;
+          const qx = ax - cx, qy = ay - cy, t = (qx * ey - qy * ex) / den, u = (qx * dy - qy * dx) / den;
+          if (t > 1e-9 && u >= 0 && u <= 1 && t < best) best = t;
+        }
+        if (best === Infinity) continue;
+        const px = cx + dx * best, py = cy + dy * best, holes = [];
+        for (const h of c.M.p.holes) { const d = Math.hypot(px - h.x, py - h.y); if (d < h.r) holes.push({ h, d }); }
+        list.push({ s: best, M: c.M, zr: c.zr, holes });
+      }
+      list.sort((u, v) => u.s - v.s);
+      bins.push(list.slice(0, RT_K));
+    }
+    const data = new Float32Array(RT_N * 2 * RT_K * 4);
+    const tex = new THREE.DataTexture(data, RT_N, 2 * RT_K, THREE.RGBAFormat, THREE.FloatType);
+    tex.magFilter = tex.minFilter = THREE.NearestFilter;
+    const rt = { tex, data, bins, boost: 1 };
+    reachNow(B, rt);
+    return rt;
+  }
+  // which of those walls still stand right now, and how far open any hole in them is
+  const CS = { z0: 0, z1: 0, hz: 0, hh: 0 };
+  function crossState(c) {
+    const M = c.M, rg = M.rig;
+    CS.hz = 0; CS.hh = 0;
+    if (!M.mesh.visible || (rg && (rg.hidden || rg.moved || rg.state === 'fly' || rg.state === 'rest'))) { CS.z0 = 1; CS.z1 = -1; return CS; }
+    CS.z0 = c.zr[0]; CS.z1 = c.zr[1];
+    for (const o of c.holes) {
+      const h = o.h; if (lastProg && lastProg(h) < 1) continue;
+      const g = GROW.get(h), rv = h.r * (g ? g.f : 1);
+      if (!(rv > o.d)) continue;
+      const hh = Math.sqrt(rv * rv - o.d * o.d); if (hh > CS.hh) { CS.hh = hh; CS.hz = h.z || 0; }
+    }
+    return CS;
+  }
+  function reachDir(rt, B, i, rho, dz, py) {
+    const D = rt.data, W = RT_N * 4; let reach = Infinity;
+    if (rho > 1e-3) for (let k = 0; k < RT_K; k++) {
+      const o = 2 * k * W + i * 4, sd = D[o]; if (!(sd > 0)) break;
+      const t3 = sd / rho, z = B.z + dz * t3;
+      if (z < D[o + 1] || z > D[o + 2] || Math.abs(z - D[o + W]) < D[o + W + 1]) continue;
+      reach = t3; break;
+    }
+    if (env.floorOn && py < -1e-3) reach = Math.min(reach, Math.max(env.floorY - B.y, -B.Rv) / py);
+    return reach;
+  }
+  function reachNow(B, rt) {
+    rt = rt || B.rt; if (!rt) return;
+    const D = rt.data, W = RT_N * 4;
+    for (let i = 0; i < RT_N; i++) {
+      const L = rt.bins[i];
+      for (let k = 0; k <= L.length && k < RT_K; k++) {
+        const o = 2 * k * W + i * 4, c = L[k];
+        if (!c) { D[o] = 0; break; }
+        crossState(c);
+        D[o] = c.s; D[o + 1] = CS.z0; D[o + 2] = CS.z1; D[o + W] = CS.hz; D[o + W + 1] = CS.hh;
+      }
+    }
+    rt.tex.needsUpdate = true;
+    // what cannot go through is pushed along the walls: the free directions grow to keep the volume
+    const R = Math.max(B.Rv, 1e-12); let ws = 0, vs = 0;
+    for (let e = -2; e <= 2; e++) {
+      const el = e * Math.PI / 6.5, ce = Math.cos(el), se = Math.sin(el);
+      for (let i = 0; i < RT_N; i += 4) {
+        const a = ((i + 0.5) / RT_N - 0.5) * Math.PI * 2;
+        const r = Math.min(R, reachDir(rt, B, i, ce, se, ce * Math.sin(a)));
+        vs += ce * (r / R) ** 3; ws += ce;
+      }
+    }
+    rt.boost = clamp(Math.cbrt(ws / Math.max(vs, 1e-6)), 1, 1.9);
+  }
+  function reachAt(B, dx, dy, dz) {
+    if (!B.rt) return Infinity;
+    const i = clamp(Math.floor((Math.atan2(dy, dx) / (Math.PI * 2) + 0.5) * RT_N), 0, RT_N - 1);
+    return reachDir(B.rt, B, i, Math.hypot(dx, dy), dz, dy);
   }
 
   const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 18, 1, true); tubeGeo.userData.shared = true;
@@ -940,6 +1522,7 @@ export function createView(canvas) {
     return g;
   }
   function damageReset() {
+    LZ.reset();
     GROW = new Map(); growing.clear();
     for (const tb of tubes.values()) tb.removeFromParent();
     tubes.clear();
@@ -955,6 +1538,7 @@ export function createView(canvas) {
   const aimDot = new THREE.Mesh(new THREE.CircleGeometry(0.14, 16), aimRing.material); aimRing.add(aimDot);
   function setAim(a) {
     aimLine.visible = aimRing.visible = !!a;
+    ARM.place(a && !a.noLine ? a : null, a ? a.ammo : undefined);
     if (!a) return;
     if (a.noLine) aimLine.visible = aimRing.visible = false;
     const pts = [new V3(a.sx, a.sy, a.z), new V3(a.ex, a.ey, a.z)];
@@ -1023,7 +1607,7 @@ export function createView(canvas) {
     x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
     glowT = new THREE.CanvasTexture(c); return glowT;
   }
-  function trail(x0, y0, z0, x1, y1, z1, v, D, few) { if (fxLive) FX.trail(x0, y0, z0, x1, y1, z1, v, D, few); }
+  function trail(x0, y0, z0, x1, y1, z1, v, D, few) { if (fxLive && !replaying) FX.trail(x0, y0, z0, x1, y1, z1, v, D, few); }
   function endProj() { for (const [k, g] of projPool) if (!projUsed.has(k)) { g.visible = false; if (g.userData.sheath) g.userData.sheath.visible = false; if (g.userData.cone) g.userData.cone.visible = false; } }
   // the shock wave a supersonic round drags through the air, seen close up: a glassy cone from the nose, half-angle
   // asin(1/M), rippling and fading back over a dozen lengths (drawn only for the round the bullet cam rides with)
@@ -1060,6 +1644,7 @@ export function createView(canvas) {
     }
   }
   // show path i up to point index idx, with a live head point
+  function pathOff(i) { const p = paths[i]; if (p) p.line.geometry.setDrawRange(0, 0); }
   function pathTo(i, idx, hx, hy, hz) {
     const p = paths[i]; if (!p) return;
     const pos = p.line.geometry.attributes.position, a = pos.array;
@@ -1108,11 +1693,54 @@ export function createView(canvas) {
   const env = {
     get S() { return S; }, get sm() { return smOf(); }, get floorY() { return gy(); }, get floorOn() { return floor.visible; },
     get cx() { return center.x; }, get vac() { return !!(T && (T.vacuum || T.scene === 'space')); }, get water() { return !!(T && T.world.medium && T.world.medium.id === 'water'); },
-    reduce: reduceM, wind: 0.15, farR: 0, manual: false, F: 1,
+    reduce: reduceM, wind: 0.15, farR: 0, manual: false, F: 1, get cV() { return cV; }, frame: () => FR,
     get floorColor() { return groundCol && groundY != null && !cutOn ? groundCol : floorMat.color; },
     solidAt: (x, y, z) => solidAt(x, y, z),
   };
+  env.reach = { init: B => reachInit(B), now: B => reachNow(B), at: (B, x, y, z) => reachAt(B, x, y, z) };
   const FX = makeFx({ scene, fgroup, camera, flash, env });
+  // the weapon at the start of the aim line
+  const ARM = makeArmory({ scene, reduceM, puff: (...a) => FX.puff(...a) });
+  // the scenery a blast can break and throw (wreck.js): what the dress put round the slice, not the slice's own parts
+  // (the physics breaks those) nor what rides a part's rig (the physics throws those)
+  // a chunk let go: a few solid lumps of what it was made of go with it, and some dust (returns how many lumps)
+  function wreckRubble(bo, col, G) {
+    const sm = smOf(), g = env.vac ? 0 : 9.8 * sm * sm, n = Math.min(4, Math.round(bo.a * bo.C.rub * (0.5 + R())));
+    const c = new THREE.Color(col), v = bo.v;
+    for (let i = 0; i < n; i++) {
+      const j = 0.25 * Math.hypot(v[0], v[1], v[2]) + 1;
+      FX.chunk({ x: bo.c.x + (R() - 0.5) * bo.size * 0.6, y: bo.c.y + (R() - 0.5) * bo.size * 0.6, z: bo.c.z + (R() - 0.5) * bo.size * 0.6,
+        vx: (v[0] + (R() - 0.5) * j) * sm, vy: (v[1] + (R() - 0.5) * j) * sm, vz: (v[2] + (R() - 0.5) * j) * sm,
+        s: clamp(bo.size * (0.12 + R() * 0.22), 0.015, 0.16), color: c.clone().offsetHSL(0, 0, (R() - 0.5) * 0.14), g, drag: 0.2, glow: bo.glow0 > 0.3 ? bo.glow0 * 0.6 : 0 });
+    }
+    if (R() < 0.18) FX.dust(bo.c.x, bo.c.y, bo.c.z, col, clamp(bo.size * 1.4, 0.2, 2.5), 3, { a: 0.4 });
+    return Math.max(n, 1);
+  }
+  // is there a standing wall between a blast and a point? The section is taken as running on round the building
+  // (that is what the walls drawn around it show), so the test is in x and y: what lies between counts, not what
+  // the blast sits in or what the point itself belongs to. Holes count as open.
+  function wreckShield(x0, y0, z0, x1, y1, z1) {
+    const n = 18; let a = -1, b = -1;
+    const s = [];
+    for (let i = 0; i <= n; i++) { const t = i / n; s.push(solidAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0)); }
+    for (let i = 0; i <= n; i++) if (!s[i]) { a = i; break; }
+    for (let i = n; i >= 0; i--) if (!s[i]) { b = i; break; }
+    if (a < 0) return false;
+    for (let i = a; i <= b; i++) if (s[i]) return true;
+    return false;
+  }
+  const WR = makeWreck({ env, coarse, reduce: reduceM, onBreak: wreckRubble, shield: wreckShield });
+  WR.patchScorch(floorMat);
+  function breakables() {
+    const caps = new Set(xcaps.map(c => c.mesh)), out = [];
+    for (const o of xgroup.children) {
+      if (!o.isMesh || o.isInstancedMesh || caps.has(o) || !o.visible) continue;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      if (ms.some(m => !m || !m.isMeshStandardMaterial || (m.userData.uk && m.userData.uk[0] === 'r'))) continue;
+      out.push(o);
+    }
+    return out;
+  }
 
   // what is solid where, for rubble and thrown things to bump into: a grid over the section, each cell listing the
   // parts that overlap it; holes, spent tiles and things that have been thrown or torn away are checked live
@@ -1167,10 +1795,11 @@ export function createView(canvas) {
   // a blast bigger than the scene: back the camera off to take in the fireball and what rises out of it
   function explode(e) {
     const B = FX.explode(e);
+    if (fxLive && !replaying && dressed) { try { WR.blast(e, B); } catch (err) { console.warn('wreck failed', err); } }
     if (fxLive && B && B.rf > S * 0.45 && !userTook && !reduceM) wideCam(B);
     return B;
   }
-  function ejecta(x, y, z, dx, dy, v, En, col) { if (fxLive) FX.ejecta(x, y, z, dx, dy, v, En, col); }
+  function ejecta(x, y, z, dx, dy, v, En, col) { if (fxLive && !replaying) FX.ejecta(x, y, z, dx, dy, v, En, col); }
 
   const dustOf = p => { const c = new THREE.Color(p.m.color || '#999'); return BRITTLE.has(p.m.kind) || p.m.kind === 'board' ? c.lerp(new THREE.Color('#d8d2c6'), 0.35) : c.lerp(new THREE.Color('#5d5852'), 0.4); };
   function zSpan(p) {
@@ -1318,6 +1947,7 @@ export function createView(canvas) {
     rig.g.matrixAutoUpdate = false;
     rig.recs = meshes.filter(M => M.rig === rig);
     for (const M of rig.recs) if (M.U) M.U.uRigI.value = rig.inv;
+    rig.tk = mkTrack(); trRec(rig.tk, FR - 1, rigVals(rig));
   }
   function rigMatrix(rig) {
     const c = rig.c;
@@ -1420,7 +2050,7 @@ export function createView(canvas) {
       const at = (fw, up, lat) => { const q = X(fw, up, lat); return new V3(q[0], q[1], q[2] + zc); };
       const o0 = at(0, 0, 0), fwd = at(1, 0, 0).sub(o0).normalize(), up = at(0, 1, 0).sub(o0).normalize(), lat = at(0, 0, 1).sub(o0).normalize();
       const mats = {};
-      for (const z of ZONES) mats[z] = new THREE.MeshStandardMaterial({ color: HURT[0].clone(), roughness: 0.45, metalness: 0.05 });
+      for (const z of ZONES) { mats[z] = new THREE.MeshStandardMaterial({ color: HURT[0].clone(), roughness: 0.45, metalness: 0.05 }); laserPatch(mats[z], 1); }
       const body = new THREE.Group(), segs = [];
       const limb = (A, B, r, zone, wf) => {
         const d = B.clone().sub(A), len = d.length();
@@ -1452,7 +2082,7 @@ export function createView(canvas) {
       }
       rig.g.add(body);
       for (const M of rig.recs) { M.person = true; M.mesh.visible = false; }
-      const P = { rig, mats, body, meta, segs, head: hc.clone().addScaledVector(up, hr * (gear ? 1.6 : 1.4)), lvl: -1, zl: {}, wounds: [], topple: null, fallA: FALL[meta.pose] != null ? FALL[meta.pose] : 40 };
+      const P = body.userData.person = { rig, mats, body, meta, segs, head: hc.clone().addScaledVector(up, hr * (gear ? 1.6 : 1.4)), lvl: -1, zl: {}, wounds: [], topple: null, fallA: FALL[meta.pose] != null ? FALL[meta.pose] : 40 };
       for (const z of ZONES) P.zl[z] = 0;
       P.tag = tagFor(meta.name);
       people.set(rig.grp, P);
@@ -1490,7 +2120,7 @@ export function createView(canvas) {
     m.scale.setScalar(clamp(0.008 + 0.0035 * lvl, 0.006, 0.024) * (P.meta.s || 1));
     if (best) { const n = pt.clone().sub(best.q); if (n.lengthSq() < 1e-10) n.set(0, 0, 1); m.position.copy(best.q).addScaledVector(n.normalize(), best.r * 0.97); }
     else m.position.copy(pt);
-    m.userData.shot = shot; P.rig.g.add(m); P.wounds.push(m);
+    m.userData.shot = shot; m.userData.f = FR; P.rig.g.add(m); P.wounds.push(m);
     setZone(P, zone, lvl);
   }
   // the person's final state for this shot: every part at its level, the tag, and someone killed slumps or falls
@@ -1567,7 +2197,7 @@ export function createView(canvas) {
       }
       if (rig.charT != null && rig.charT < 1) {
         rig.charT = Math.min(1, rig.charT + dt / 6);
-        for (const M of rig.recs) M.mat.color.copy(new THREE.Color(M.col0)).lerp(CHAR, 0.75 * rig.charT);
+        charRig(rig, rig.charT); rig.chShown = rig.charT;
         busy = true;
       }
       if (rig.state !== 'fly') continue;
@@ -1620,11 +2250,15 @@ export function createView(canvas) {
   function shake(a) { if (env.manual && env.F > 5) return; shakeAmt = Math.min(1.2, shakeAmt + a); }
   function clearFx() {
     FX.clear(); frags.count = 0; stGeo.setDrawRange(0, 0); shakeAmt = 0;
+    FR = 0; cvT = [cV]; hkT = [hclk]; replaying = false;
+    WR.clear();
   }
   let fxLive = false;
   function setLive(on) { fxLive = !!on; }
   function stepFx(dV, dS) {
+    cV += dV;
     let alive = FX.step(dV, dS);
+    if (WR.step(dV, dS)) alive = true;
     if (stepRigs(dV)) alive = true;
     if (stepPeople(dV)) alive = true;
     hclk += dV * 1000;
@@ -1632,6 +2266,129 @@ export function createView(canvas) {
     if (stepGrow(dV, dS)) alive = true;
     if (shakeAmt > 0) { shakeAmt = Math.max(0, shakeAmt - dS * 2.4); alive = true; }
     return alive;
+  }
+
+  // ---------------------------------------------------------------- time going back
+  // Each frame of a round (FR, counted from when the target loaded) writes down the view clock, the heat clock and
+  // whatever changed on the things that move: the effects (fx3d), the loose bodies, the dummies, the holes still opening.
+  // Replay (seek) puts all of it back as it was at any frame, without stepping anything; firing again from an earlier
+  // frame (branch) forgets what came after and carries on live from there.
+  let cV = 0, FR = 0, cvT = [0], hkT = [0], replaying = false;
+  // a track: values that change now and then, kept as (frame, values) whenever they differ from the last ones
+  const mkTrack = () => ({ F: [], V: [] });
+  function trRec(tk, f, v) {
+    const n = tk.F.length;
+    if (n && tk.F[n - 1] >= f) { if (tk.F[n - 1] === f) tk.V[n - 1] = v; return; }
+    if (n) { const p = tk.V[n - 1]; let same = true; for (let i = 0; i < v.length; i++) if (p[i] !== v[i]) { same = false; break; } if (same) return; }
+    tk.F.push(f); tk.V.push(v);
+  }
+  // the values at frame f (+ a of the way to f + 1 when that frame was written too); null before the first
+  function trAt(tk, f, a, out) {
+    const F = tk.F; if (!F.length || f < F[0]) return null;
+    let lo = 0, hi = F.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (F[m] <= f) lo = m; else hi = m - 1; }
+    const v0 = tk.V[lo], v1 = lo + 1 < F.length && F[lo + 1] === f + 1 && a > 0 ? tk.V[lo + 1] : null;
+    for (let i = 0; i < v0.length; i++) out[i] = v1 ? v0[i] + (v1[i] - v0[i]) * a : v0[i];
+    return out;
+  }
+  function trCut(tk, f) { let n = tk.F.length; while (n && tk.F[n - 1] > f) n--; tk.F.length = n; tk.V.length = n; }
+  const RIG_ST = ['still', 'fly', 'rest', 'gone'];
+  const rigVals = r => [r.pos.x, r.pos.y, r.pos.z, r.q.x, r.q.y, r.q.z, r.q.w, r.slump, r.slumpT, r.charT == null ? -1 : r.charT, Math.max(0, RIG_ST.indexOf(r.state)), r.hidden ? 1 : 0, r.moved ? 1 : 0, r.ts || 1, r.tsC || 1];
+  const pplVals = P => [P.zl.head, P.zl.chest, P.zl.abdomen, P.zl.arm, P.zl.leg, P.lvl, P.topple ? P.topple.t : -1, P.topple ? P.topple.sgn : 0, P.topple && P.topple.done ? 1 : 0];
+  const growVals = g => [g.f, g.rimNow, g.age, g.cool, g.done ? 1 : 0];
+  const tv = new Array(16);
+  function charRig(rig, k) { for (const M of rig.recs) M.mat.color.copy(new THREE.Color(M.col0)).lerp(CHAR, 0.75 * k); }
+  function rigApply(rig, v) {
+    rig.pos.set(v[0], v[1], v[2]); rig.q.set(v[3], v[4], v[5], v[6]).normalize(); rig.slump = v[7];
+    rigMatrix(rig);
+    const hid = v[11] > 0.5; if (hid !== rig.hidden || rig.g.visible === hid) { rig.hidden = hid; rig.g.visible = !hid; }
+    const ch = v[9] < 0 ? 0 : v[9]; if (rig.chShown !== ch) { rig.chShown = ch; charRig(rig, ch); }
+  }
+  function pplApply(P, v, f) {
+    for (let i = 0; i < ZONES.length; i++) { const z = ZONES[i], l = Math.round(v[i]); if (P.zl[z] !== l) { P.zl[z] = l; P.mats[z].color.copy(HURT[clamp(l, 0, 4)]); } }
+    const lvl = Math.round(v[5]); if (P.lvl !== lvl) { P.lvl = lvl; setTag(P); }
+    for (const m of P.wounds) m.visible = m.userData.f == null || m.userData.f <= f;
+  }
+  // a new round starts at this frame: it is as far back as time can go
+  function roundStart() {
+    FX.prune(FR, cV);
+    cvT[FR] = cV; hkT[FR] = hclk;
+    for (const rig of rigs.values()) { if (!rig.tk) rig.tk = mkTrack(); trRec(rig.tk, FR, rigVals(rig)); }
+    for (const P of people.values()) { if (!P.tk) P.tk = mkTrack(); trRec(P.tk, FR, pplVals(P)); }
+    return FR;
+  }
+  // the start of a live frame that will be written down
+  function tick() { FR++; FX.setFrame(FR); return FR; }
+  // the end of it: write it down
+  function record() {
+    cvT[FR] = cV; hkT[FR] = hclk;
+    FX.record(FR); WR.record(FR);
+    for (const rig of rigs.values()) if (rig.tk) trRec(rig.tk, FR, rigVals(rig));
+    for (const P of people.values()) { if (!P.tk) P.tk = mkTrack(); trRec(P.tk, FR, pplVals(P)); }
+    for (const g of growing) trRec(g.tk, FR, growVals(g));
+  }
+  // show frame f (+ a of the way to the next) from what was written down
+  function seek(f, a) {
+    f = clamp(f, 0, FR); if (f >= FR) a = 0;
+    replaying = true;
+    const c0 = cvT[f] != null ? cvT[f] : cV, c1 = a > 0 && cvT[f + 1] != null ? cvT[f + 1] : c0;
+    const h0 = hkT[f] != null ? hkT[f] : hclk, h1 = a > 0 && hkT[f + 1] != null ? hkT[f + 1] : h0;
+    cV = c0 + (c1 - c0) * a; hclk = h0 + (h1 - h0) * a;
+    FX.seek(f, a, cV); WR.seek(f, a);
+    for (const rig of rigs.values()) if (rig.tk && trAt(rig.tk, f, a, tv)) rigApply(rig, tv);
+    for (const P of people.values()) if (P.tk && trAt(P.tk, f, a, tv)) pplApply(P, tv, f);
+    for (const g of GROW.values()) {
+      if (!g.tk) continue;
+      if (!trAt(g.tk, f, a, tv)) { g.f = 0; g.done = false; continue; }
+      g.f = tv[0]; g.rimNow = tv[1]; g.age = tv[2]; g.cool = tv[3]; g.done = tv[4] > 0.5;
+    }
+    shakeAmt = 0;
+  }
+  // back to the live edge: from the last frame (nothing lost), or from an earlier one (what came after is forgotten)
+  function goLive(f) {
+    f = clamp(f == null ? FR : f, 0, FR);
+    if (f >= FR) { seek(FR, 0); replaying = false; return; }
+    const cvAt = i => cvT[clamp(i, 0, f)];
+    cV = cvT[f]; hclk = hkT[f];
+    FX.truncate(f, cV, cvAt); WR.truncate(f);
+    const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), u = new Array(16);
+    for (const rig of rigs.values()) {
+      if (!rig.tk) continue;
+      trCut(rig.tk, f);
+      if (!trAt(rig.tk, f, 0, tv)) continue;
+      rigApply(rig, tv);
+      rig.slumpT = tv[8]; rig.charT = tv[9] < 0 ? null : tv[9]; rig.state = RIG_ST[tv[10] | 0]; rig.moved = tv[12] > 0.5; rig.ts = tv[13]; rig.tsC = tv[14];
+      rig.jolt = null; rig.vel.set(0, 0, 0); rig.w.set(0, 0, 0);
+      const F = rig.tk.F, n = F.length;
+      if (rig.state === 'fly' && n >= 2 && F[n - 1] === f && F[n - 2] === f - 1) {
+        const a = rig.tk.V[n - 2], b = rig.tk.V[n - 1], dt = (cvT[f] - cvT[f - 1]) * (env.manual ? 1 : rig.ts || 1);
+        if (dt > 1e-12) {
+          rig.vel.set((b[0] - a[0]) / dt, (b[1] - a[1]) / dt, (b[2] - a[2]) / dt);
+          q0.set(a[3], a[4], a[5], a[6]).normalize(); q1.set(b[3], b[4], b[5], b[6]).normalize();
+          const dq = q1.multiply(q0.invert()), ang = 2 * Math.acos(clamp(dq.w, -1, 1)), s = Math.sqrt(Math.max(1 - dq.w * dq.w, 0));
+          if (s > 1e-6 && ang > 1e-9) { const k = (ang > Math.PI ? ang - 2 * Math.PI : ang) / dt / s; rig.w.set(dq.x * k, dq.y * k, dq.z * k); }
+        }
+      }
+    }
+    for (const P of people.values()) {
+      if (!P.tk) continue;
+      trCut(P.tk, f);
+      P.wounds = P.wounds.filter(m => { if (m.userData.f == null || m.userData.f <= f) return true; m.removeFromParent(); return false; });
+      if (!trAt(P.tk, f, 0, u)) continue;
+      pplApply(P, u, f);
+      P.topple = u[6] < 0 ? null : { t: u[6], sgn: u[7], done: u[8] > 0.5 };
+    }
+    for (const [h, g] of GROW) {
+      trCut(g.tk, f);
+      if (g.tk.F.length < 2) { GROW.delete(h); growing.delete(g); continue; }
+      trAt(g.tk, f, 0, tv);
+      g.f = tv[0]; g.rimNow = tv[1]; g.age = tv[2]; g.cool = tv[3]; g.done = tv[4] > 0.5; g.pend = [];
+      if (!g.done || g.rimNow >= 0.02) growing.add(g); else growing.delete(g);
+    }
+    for (const [h, b] of heatBorn) if (b > hclk) heatBorn.delete(h);
+    cvT.length = f + 1; hkT.length = f + 1; FR = f;
+    FX.setFrame(FR);
+    replaying = false; shakeAmt = 0;
   }
 
   // ---------------------------------------------------------------- camera
@@ -1754,6 +2511,193 @@ export function createView(canvas) {
 
   // ---------------------------------------------------------------- picking
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+
+  // ---------------------------------------------------------------- probe
+  // what is at the exact point under the cursor: its name, temperature and state, read from what is drawn there.
+  // Inside a hole the drawn surface is the hole's wall further in (see FRAG_CUT), found here the same way.
+  const fr = x => x - Math.floor(x);
+  const nHash = (x, y, z) => { x = fr(x * 0.3183099 + 0.1) * 17; y = fr(y * 0.3183099 + 0.1) * 17; z = fr(z * 0.3183099 + 0.1) * 17; return fr(x * y * z * (x + y + z)); };
+  function nNoise(x, y, z) {
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    let fx = x - ix, fy = y - iy, fz = z - iz; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const L = (a, b, t) => a + (b - a) * t, h = (a, b, c) => nHash(ix + a, iy + b, iz + c);
+    return L(L(L(h(0, 0, 0), h(1, 0, 0), fx), L(h(0, 1, 0), h(1, 1, 0), fx), fy), L(L(h(0, 0, 1), h(1, 0, 1), fx), L(h(0, 1, 1), h(1, 1, 1), fx), fy), fz);
+  }
+  // the hole or cut channel a point (in the part's own frame) is in: -1 none, else the hole index (channels: 100 + i)
+  function inCut(U, p) {
+    for (let i = 0; i < U.uNS.value; i++) {
+      const s = U.uSp.value[i], k = U.uSk.value[i], r = s.w; if (r <= 0) continue;
+      const qx = p.x - s.x, qy = p.y - s.y, qz = p.z - s.z, dd = Math.hypot(qx, qy, qz), jag = k.x;
+      if (dd > r * (1 + jag)) continue;
+      let rr = r;
+      if (jag > 0) { const c = 3.2 / r, nx = qx * c + k.z, ny = qy * c + k.z, nz = qz * c + k.z; rr = r * (1 + jag * ((nNoise(nx, ny, nz) * 0.65 + nNoise(nx * 2.7, ny * 2.7, nz * 2.7) * 0.35) * 2 - 1)); }
+      if (dd < rr) return i;
+    }
+    for (let i = 0; i < U.uNC.value; i++) {
+      const A = U.uCA.value[i], B = U.uCB.value[i]; if (B.w > 0.5) continue;
+      const abx = B.x - A.x, aby = B.y - A.y, abz = B.z - A.z, L2 = Math.max(abx * abx + aby * aby + abz * abz, 1e-14);
+      const t = clamp(((p.x - A.x) * abx + (p.y - A.y) * aby + (p.z - A.z) * abz) / L2, 0, 1);
+      if (Math.hypot(p.x - A.x - abx * t, p.y - A.y - aby * t, p.z - A.z - abz * t) < A.w) return 100 + i;
+    }
+    return -1;
+  }
+  const inPoly = (P, x, y) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const clipped = (mat, p) => (mat.clippingPlanes || []).some(pl => pl.distanceToPoint(p) < 0);
+  // temperature at a point of a part (its own frame), from the same heat spots the shader glows with
+  function heatAt(U, p) {
+    let T = 293;
+    for (let i = 0; i < U.uNH.value; i++) {
+      const h = U.uHt.value[i], k = U.uHk.value[i], r = h.w; if (!(r > 0)) continue;
+      const dd = Math.hypot(p.x - h.x, p.y - h.y, p.z - h.z); if (dd > r) continue;
+      let f = 1 - dd / r; f = f * f * (3 - 2 * f);
+      T = Math.max(T, 293 + (k.x - 293) * f);
+    }
+    for (let i = 0; i < U.uNS.value; i++) {
+      const s = U.uSp.value[i], hw = U.uSk.value[i].w; if (s.w <= 0 || hw <= 0) continue;
+      const dd = Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z), r = s.w * (1 + U.uSk.value[i].x);
+      if (dd < r * 1.35) T = Math.max(T, 900 + 2900 * hw * (dd < r ? 1 : 1 - (dd - r) / (r * 0.35)));
+    }
+    return T;
+  }
+  const BOIL = { alu: 2743, al5083: 2743, castal: 2743, mild: 3134, plate: 3134, hsla: 3134, rha: 3134, ar500: 3134, hy80: 3134, castiron: 3134, copper: 2835, lead: 2022, gold: 3129, tungsten: 5828, ti: 3560, du: 4404, water: 373 };
+  const glowName = T => T < 900 ? 'dull red' : T < 1050 ? 'cherry red' : T < 1250 ? 'orange' : T < 1450 ? 'yellow' : 'white';
+  // the state of a material at temperature T (K): th = Phys.therm-style { melt, burn }, o: what has happened to it
+  function stateOf(T, th, o = {}) {
+    let s;
+    if (o.vap) s = 'Vaporizing';
+    else if (o.gas) s = 'Gas';
+    else if (th.burn) s = o.spent ? 'Burnt out' : T >= th.melt ? 'Burning' : o.char ? 'Charred' : T >= 373 ? 'Hot' : T < 263 ? 'Solid, frosted over' : 'Solid';
+    else if (o.mid === 'water') s = T >= 373 ? 'Boiling' : T <= 273 ? 'Frozen (ice)' : 'Liquid';
+    else if (o.mid === 'ice' || o.mid === 'snow') s = T >= 373 ? 'Boiling' : T >= 273 ? 'Melted (water)' : 'Solid (ice)';
+    else if (T >= (BOIL[o.mid] || Math.max(th.melt * 2, 2800))) s = 'Vaporizing';
+    else if (T >= th.melt) s = 'Molten';
+    else if (T >= th.melt * 0.93) s = 'Melting';
+    else if (T >= 798) s = 'Glowing ' + glowName(T);
+    else s = T >= 333 ? 'Solid, hot' : T < 120 ? 'Solid, cryogenic' : T < 263 ? 'Solid, frosted over' : 'Solid';
+    return o.cond ? s + ' \u00b7 ' + o.cond : s;
+  }
+  const LOOKS = {
+    granite: ['Granite cladding', 'granite'], concrete: ['Concrete', 'concrete'], paint: ['Painted plaster', 'drywall'], terrazzo: ['Terrazzo floor', 'concrete'],
+    epoxy: ['Epoxy floor coat', 'plastic'], grass: ['Grass', 'paper'], paving: ['Paving slabs', 'concrete'], strata: ['Soil and rock', 'soil'],
+    steel: ['Steel', 'mild'], turned: ['Machined steel', 'mild'], rack: ['Steel shelving', 'mild'], rackOrange: ['Painted steel racking', 'mild'],
+    gold: ['Gold', 'gold'], bronze: ['Bronze', 'copper'], hazard: ['Hazard-striped steel', 'mild'], dark: ['Dark steel', 'mild'], black: ['Black steel', 'mild'],
+    rubber: ['Rubber', 'rubber'], hedge: ['Hedge leaves', 'paper'], leaf: ['Tree leaves', 'paper'], leaf2: ['Tree leaves', 'paper'], bark: ['Tree trunk (wood)', 'oak'],
+    window: ['Window glass', 'glass'], lamp: ['Lamp', 'glass'], lampWarm: ['Lamp', 'glass'], red: ['Painted metal', 'mild'], yellow: ['Painted metal', 'mild'],
+    white: ['Painted metal', 'mild'], cardboard: ['Cardboard', 'cardboard'], crate: ['Wooden crate', 'pine'], vent: ['Air vent (steel)', 'mild'], flag: ['Flag (fabric)', 'linen'],
+  };
+  const PJ = { o: new V3(), p: new V3(), d: new V3(), q: new V3(), M4: new THREE.Matrix4() };
+  function probe(cx, cy) {
+    if (!T) return null;
+    const r = canvas.getBoundingClientRect();
+    ndc.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const res = probeStatic();
+    // in front of it: a fireball (its glowing gas), or a chunk broken loose (flying or landed somewhere new)
+    let near = res ? res.d : Infinity, out = res;
+    for (const B of FX.shown ? FX.shown() : FX.blasts()) {
+      if (!B.fb || !B.fb.visible || B.a < 0.3 || !(B.Rv > 0)) continue;
+      const R0 = B.Rv * 0.8, c = PJ.q.set(B.x, B.y, B.z), t = c.clone().sub(ray.ray.origin).dot(ray.ray.direction);
+      const d2 = ray.ray.distanceSqToPoint(c); if (d2 > R0 * R0) continue;
+      const t0 = t - Math.sqrt(R0 * R0 - d2); if (t0 < 0 || t0 >= near) continue;
+      if (B.rt) { const P = PJ.o.copy(ray.ray.direction).multiplyScalar(t0).add(ray.ray.origin).sub(c), dl = P.length(); if (dl > 1e-9 && dl > reachAt(B, P.x / dl, P.y / dl, P.z / dl) * 1.02) continue; }
+      near = t0;
+      out = { name: B.cool > 0.6 ? 'Smoke and hot gas' : 'Fireball', sub: B.cool > 0 ? 'rising and cooling' : 'burning explosive gas, still growing', T: B.T, state: 'Gas' + (B.T >= 798 ? ', glowing ' + glowName(B.T) : ''), d: t0 };
+    }
+    const dh = WR.pick(ray.ray, near);
+    if (dh) {
+      const L = LOOKS[dh.look] || ['Debris', ''], th = Phys.therm({ mid: L[1] || 'concrete' }), pt = new V3().copy(dh.point), Tk = LZ.Tat(pt, 293 + dh.glow * 1700);
+      out = { name: L[0], sub: dh.flying ? 'broken loose, in the air' : 'broken loose, come to rest', T: Tk, state: stateOf(Tk, th, { mid: L[1], vap: dh.vap, char: dh.char > 0.3 }), d: dh.dist, pt, tg: { kind: 'scenery', key: 'd' + dh.id, rest: pt.clone(), mid: L[1] || 'concrete', look: dh.look } };
+    }
+    return out;
+  }
+  function probeStatic() {
+    const roots = [tgroup, xgroup]; if (cutOn && cap.visible) roots.push(cap);
+    const hits = ray.intersectObjects(roots, true);
+    const shown = o => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
+    const recOf = part => meshes.find(M => M.p === part);
+    for (const h of hits) {
+      const o = h.object, mat = o.material;
+      if (!o.isMesh || Array.isArray(mat) || !shown(o)) continue;
+      if (o === cap) {
+        const at = T.world.at ? T.world.at(h.point.x, h.point.y, 0.001) : null;
+        if (!at || !at.part) continue;
+        const M = recOf(at.part), th = Phys.therm(at.part);
+        const rp = new V3(h.point.x, h.point.y, cutZ); if (M && M.U) rp.applyMatrix4(M.U.uRigI.value);
+        const Tk = LZ.Tat(rp, M && M.U ? heatAt(M.U, rp) : 293);
+        return { name: at.part.m.name, sub: at.part.label + ' (cut open)', T: Tk, state: stateOf(Tk, th, { mid: at.part.mid, spent: at.part.spent, gas: !!at.part.m.gas }), d: h.distance, pt: h.point.clone(), tg: at.part.m.gas ? null : { kind: 'part', key: 'p' + at.part.i, rest: rp, mid: at.part.mid, part: at.part } };
+      }
+      if (mat.visible === false || mat.opacity === 0 || clipped(mat, h.point)) continue;
+      // scenery broken loose has flown from where its geometry was made: nothing of it is here now
+      const ab = o.geometry.attributes.aBody;
+      let bo = null;
+      if (ab && h.face) { const id = Math.round(ab.getX(h.face.a)); if (id > 0) { bo = WR.body(id); if (bo.broke) continue; } }
+      // a crash-test dummy
+      let pr = null; for (let x = o; x && !pr; x = x.parent) if (x.userData.person) pr = x.userData.person;
+      if (pr) {
+        const zone = Object.keys(pr.mats).find(z => pr.mats[z] === mat), sp = pr.tag.querySelector('span');
+        const hurtTxt = sp && sp.textContent ? sp.textContent : 'Unhurt';
+        let Tk = 310; for (const M of pr.rig.recs || []) if (M.U) Tk = Math.max(Tk, heatAt(M.U, PJ.p.copy(h.point).applyMatrix4(M.U.uRigI.value)));
+        Tk = Math.max(Tk, LZ.Tat(h.point, Tk));
+        return { pt: h.point.clone(), tg: { kind: 'person', key: 'h' + pr.rig.grp, rest: h.point.clone(), mid: 'tissue', grp: pr.rig.grp, zone }, name: pr.meta.name, sub: 'Crash-test dummy' + (zone ? ', ' + zone.replace(/([A-Z])/g, ' $1').toLowerCase() : ''), T: Tk, state: Tk >= 620 ? 'Burning \u00b7 ' + hurtTxt : hurtTxt, d: h.distance };
+      }
+      // whose material is it: a part's own mesh (or a piece of it), or the rest of the structure carried on beyond the slice
+      let M = null, frame = null;
+      if (o.userData.part) { M = recOf(o.userData.part); frame = M && M.U ? M.U.uRigI.value : null; }
+      else if (mat.userData && /^[sr]\d+$/.test(mat.userData.uk || '')) { M = meshes[+mat.userData.uk.slice(1)]; frame = M && M.U ? (mat.userData.uk[0] === 's' ? IDENT : M.U.uRigI.value) : null; }
+      if (M && (M.p.ghost || M.p.gone || M.p.m.gas)) continue;
+      if (M && M.U) {
+        const U = M.U, p = PJ.p.copy(h.point).applyMatrix4(frame);
+        let cond = '';
+        if (inCut(U, p) >= 0) {
+          // inside a hole: the wall seen through it, where the line of sight comes back into the material
+          const oc = PJ.o.copy(camera.position).applyMatrix4(frame), dir = PJ.d.copy(p).sub(oc).normalize();
+          let a = 0, b = 0, out = false;
+          const lim = 4 * S, st0 = S * 0.004;
+          for (let t = st0, i = 0; i < 400 && t < lim; i++, t *= 1.08) { if (inCut(U, PJ.q.copy(dir).multiplyScalar(t).add(p)) < 0) { b = t; out = true; break; } a = t; }
+          if (!out) continue;
+          for (let i = 0; i < 18; i++) { const m = (a + b) / 2; if (inCut(U, PJ.q.copy(dir).multiplyScalar(m).add(p)) >= 0) a = m; else b = m; }
+          const q = PJ.q.copy(dir).multiplyScalar(b).add(p);
+          const zr = mat.userData.uk && mat.userData.uk[0] === 's' ? null : U.uZr.value, zx = U.uZr.value;
+          const solid = (zr ? q.z >= zr.x && q.z <= zr.y : !(q.z > zx.x && q.z < zx.y)) && (M.p.poly.length < 3 || inPoly(M.p.poly, q.x, q.y));
+          const qw = PJ.d.copy(q).applyMatrix4(PJ.M4.copy(frame).invert());
+          if (!solid || clipped(mat, qw)) continue;
+          p.copy(q); cond = 'crater wall';
+        }
+        const Tk = LZ.Tat(p, heatAt(U, p)), th = Phys.therm(M.p);
+        if (!cond && M.rig && (M.rig.moved || M.rig.state === 'fly' || M.rig.state === 'rest')) cond = 'knocked loose';
+        if (!cond && M.p.craze) cond = 'cracked';
+        return { pt: h.point.clone(), tg: { kind: 'part', key: 'p' + M.p.i, rest: p.clone(), mid: M.p.mid, part: M.p }, name: M.p.m.name, sub: M.p.label, T: Tk, state: stateOf(Tk, th, { mid: M.p.mid, spent: M.p.spent || M.spentFx, char: Tk < th.melt && M.p.spent, cond }), d: h.distance };
+      }
+      // scenery
+      const look = mat.userData && mat.userData.look, L = LOOKS[look];
+      if (!L) continue;
+      const th = Phys.therm({ mid: L[1] }), glow = bo ? bo.glow : 0;
+      const Tk = LZ.Tat(h.point, 293 + glow * 1700);
+      let cond = '';
+      const SC = WR.uniforms.uScorch.value, nS = WR.uniforms.uNScorch.value;
+      for (let i = 0; i < nS; i++) { const s = SC[i]; if (Math.hypot(h.point.x - s.x, h.point.y - s.y, h.point.z - s.z) < s.w * 0.75) { cond = th.burn ? '' : 'scorched'; if (th.burn) bo = Object.assign({}, bo, { char: 1 }); break; } }
+      return { pt: h.point.clone(), tg: { kind: 'scenery', key: 'l' + look, rest: h.point.clone(), mid: L[1], look }, name: L[0], sub: '', T: Tk, state: stateOf(Tk, th, { mid: L[1], char: bo && bo.char > 0.3, cond }), d: h.distance };
+    }
+    return null;
+  }
+  // the laser: what the beam lands on (the same things the probe reads), and the laser itself
+  function laserTarget(cx, cy) {
+    if (!T) return null;
+    const r = canvas.getBoundingClientRect();
+    ndc.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    let res = probeStatic();
+    const dh = WR.pick(ray.ray, res ? res.d : Infinity);
+    if (dh) {
+      const L = LOOKS[dh.look] || ['Debris', 'concrete'], pt = new V3().copy(dh.point);
+      res = { T: LZ.Tat(pt, 293 + dh.glow * 1700), d: dh.dist, pt, tg: { kind: 'scenery', key: 'd' + dh.id, rest: pt.clone(), mid: L[1] || 'concrete', look: dh.look } };
+    }
+    return res && res.pt ? res : null;
+  }
+  let lzHoles = false;
+  const LZ = makeLaser({ scene, camera, Phys, target: laserTarget, spark: (...a) => FX.spark(...a), puff: (...a) => FX.puff(...a),
+    hurt: (g, l, zl) => hurt(g, l, zl, 0), holesChanged: () => { lzHoles = true; }, world: () => T && T.world });
+  function laserStep(dt, b) { const r = LZ.step(dt, b); r.holes = lzHoles; lzHoles = false; return r; }
   function pick(cx, cy) {
     if (!T) return null;
     const r = canvas.getBoundingClientRect();
@@ -1786,6 +2730,7 @@ export function createView(canvas) {
     const dV = tc.auto ? dS : dS / env.F / smOf();
     let busy = false;
     coneT += dt;
+    if (ARM.step(dt)) busy = true;
     if (wide && !wide.p2 && !userTook && !bcamOn && (wide.B.dead || wide.B.cool >= 0.65)) {
       wide.p2 = true;
       const gY = floor.visible ? gy() : wide.e.y;
@@ -1801,8 +2746,10 @@ export function createView(canvas) {
       busy = true;
     }
     if (wide && !wide.p2 && !userTook && !bcamOn && wideStep(dt)) busy = true;
-    if (stepFx(dV, dS) && !tc.paused) busy = true;
-    if (growing.size && lastProg) updateDamage(lastProg);
+    if (!replaying) {
+      if (stepFx(dV, dS) && !tc.paused) busy = true;
+      if (growing.size && lastProg) updateDamage(lastProg);
+    } else if (shakeAmt > 0) shakeAmt = 0;
     if (controls.update()) busy = true;
     // keep depth precision with the camera far out (a blast cam kilometres away would z-fight the floor)
     if (T) {
@@ -1824,10 +2771,13 @@ export function createView(canvas) {
 
   return {
     renderer, camera, controls, scene, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
-    setPaths, pathTo, clearPaths, setFrags, burst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, resize, frame,
+    setPaths, pathTo, pathOff, clearPaths, setFrags, burst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, probe, resize, frame,
     camInfo: () => ({ pos: camera.position.toArray().map(v => +v.toFixed(2)), tgt: controls.target.toArray().map(v => +v.toFixed(2)), wide: wide ? +wide.dist.toFixed(1) : 0, S: +S.toFixed(2), fog: scene.fog ? [+scene.fog.near.toFixed(1), +scene.fog.far.toFixed(1)] : null, live: fxLive, took: userTook }),
-    blasts: () => FX.blasts(), wound, hurt, peopleStart, peopleReset, peopleInfo, trail, explode, ejecta, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
-    bulletCam, bcamPose, preview, setMotes, capDetail, get bcamOn() { return bcamOn; },
+    laserStep, laserClear: () => LZ.clear(), laserSpots: () => LZ.spots(),
+    weaponFire: () => ARM.fire(), weapon: () => ARM.current(),
+    blasts: () => FX.blasts(), wound, hurt, peopleStart, peopleReset, peopleInfo, trail, explode, ejecta, crumble, planCrumble, shatterPart, fall, rigKick, rigShred, rigMelt, rigFire, setLive, solidAt, wreckStats: () => WR.stats(), fxStats: () => Object.assign(FX.stats(), { rigs: [...rigs.values()].map(r => ({ grp: r.grp, state: r.state, hidden: r.hidden, slump: +r.slump.toFixed(2), x: +r.center.x.toFixed(2), y: +r.center.y.toFixed(2), z: +r.center.z.toFixed(2) })) }),
+    bulletCam, bcamPose, preview, setMotes, capDetail, dioReady, get bcamOn() { return bcamOn; },
+    roundStart, tick, record, seek, goLive, get frameNo() { return FR; }, get replaying() { return replaying; }, cvAt: i => cvT[i],
     setDress(on) { dressOn = !!on; }, get dressed() { return dressed; }, hasDress: id => !!DIORAMAS[id],
     get S() { return S; }, get sm() { return smOf(); }, get cutOn() { return cutOn; }, get cutZ() { return cutZ; },
   };

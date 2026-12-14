@@ -10,7 +10,7 @@ const $ = id => document.getElementById(id);
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const CATS = ['Everyday', 'Walls & buildings', 'Cars & trucks', 'Armour & shields', 'Military vehicles', 'Vaults & safes', 'Fortifications', 'Nature & water', 'Air & space', 'Weird & wonderful'];
-const ROUND_ART = new Set(['ball', 'bb', 'bbw', 'pellet', 'cannonball', 'hail', 'rock', 'golf', 'baseball', 'paintball', 'chicken', 'shotshell']);
+const ROUND_ART = SA.ROUND_ART; // which arts draw as balls: lives in section.js with the other art tables
 const DUCT = new Set(['metal', 'polymer', 'fabric', 'composite']);
 
 // ------------------------------------------------------------------ data
@@ -312,6 +312,9 @@ function presetDef(def, ed) {
 }
 
 // ------------------------------------------------------------------ state
+// the laser's state (its code is at the end of the file)
+const LZ = { on: false, mode: 1, P: 1e4, w: 0.02, beam: false, key: false, cx: 0, cy: 0, pid: null, touches: 0, snd: null };
+let lasBusy = false;
 const st = {
   mode: 'sandbox', src: 'bench', preset: null, map: null, world: null, rawIdx: null, edits: {},
   bench: normBench(store.get('bench', { plates: STACKS[0].plates })),
@@ -370,7 +373,7 @@ function tagShot(res, z, fresh) {
   const byId = new Map(res.tracks.map(t => [t.id, t]));
   for (const tr of res.tracks) {
     const c = [0]; for (let i = 1; i < tr.pts.length; i++) c.push(c[i - 1] + Math.hypot(tr.pts[i].x - tr.pts[i - 1].x, tr.pts[i].y - tr.pts[i - 1].y));
-    tr._cum = c; tr._z0 = z;
+    tr._cum = c; tr._z0 = z; tr._shot = res.shot;
     tr._zs = tr.role === 'main' || tr.role === 'jet' ? 0 : tr.role === 'pellet' ? (R() - 0.5) * 0.09 : tr.role === 'frag' ? (R() - 0.5) * 1.5 : (R() - 0.5) * 0.75;
   }
   for (const tr of res.tracks) {
@@ -447,7 +450,7 @@ function loadTarget(o) {
     const zr = zRange(); st.aimZ = clamp(st.aimZ, -zr, zr);
   }
   if (st.src === 'bench' && !o.keepAim) st.aim[0] = 0;
-  st.lastRes = null; st.res = null; limitTok++;
+  st.lastRes = null; st.res = null; st.round = null; st.play = null; limitTok++;
   if (V) {
     V.setDress(st.dress);
     V.setTarget({ edited: st.src === 'preset' && Object.keys(st.edits).length > 0, world: st.world, def: st.map, src: st.src, plates: st.bench.plates, depth: st.src === 'bench' ? 1 : depthFor(st.map.view), floorY: st.src === 'bench' ? 0 : st.map.view[1], scene: st.map.scene, vacuum: st.world.vac });
@@ -677,7 +680,7 @@ function parseSpeed(str) {
   return Math.min(parseFloat(m[1]) * k, V_MAX); // 1e999 and friends mean 'as fast as it goes'
 }
 function setSpeed(v) {
-  if (st.play || st.mode !== 'sandbox' || !st.ammo) return;
+  if (st.mode !== 'sandbox' || !st.ammo) return;
   if (!(v > 0) || !isFinite(v)) return;
   v = clamp(v, V_MIN, V_MAX);
   st.vSet = Math.abs(v / st.ammo.v - 1) < 1e-9 ? null : v;
@@ -705,7 +708,7 @@ $('speedR').addEventListener('input', () => setSpeed(+(SL_LO * Math.pow(SL_HI / 
 $('speedIn').addEventListener('input', () => { const v = parseSpeed($('speedIn').value); $('speedIn').classList.toggle('bad', !(v > 0 && isFinite(v))); });
 $('speedIn').addEventListener('change', () => { const v = parseSpeed($('speedIn').value); if (v > 0 && isFinite(v)) setSpeed(v); $('speedIn').classList.remove('bad'); $('speedIn').value = plainV(prep().v); syncSpeed(); });
 $('speedIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('speedIn').blur(); } else if (e.key === 'Escape') { $('speedIn').value = plainV(prep().v); $('speedIn').blur(); } });
-$('speedReset').onclick = () => { if (st.play) return; st.vSet = null; syncRange(); updateAim(); sndClick(); };
+$('speedReset').onclick = () => { if (st.play && st.mode !== 'sandbox') return; st.vSet = null; syncRange(); updateAim(); sndClick(); };
 
 function firstSolid() {
   const w = st.world, Vw = w.view, ang = st.aim[2] * Math.PI / 180, dx = Math.cos(ang), dy = Math.sin(ang), ax = st.aim[0], ay = st.aim[1];
@@ -732,7 +735,8 @@ let aimInfo = null;
 function updateAim() {
   if (!st.world) return;
   aimInfo = firstSolid();
-  if (V) V.setAim(st.play || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit, noLine: st.bcam });
+  // mid-round the aim stays up (the next shot can go in while this one plays), except in the bullet's own camera
+  if (V) V.setAim(st.play && (st.mode !== 'sandbox' || st.bcam) || st.mode === 'daily' && st.daily && st.daily.answered ? null : { sx: aimInfo.sx, sy: aimInfo.sy, ex: aimInfo.ex, ey: aimInfo.ey, ax: st.aim[0], ay: st.aim[1], z: st.aimZ, dx: aimInfo.dx, dy: aimInfo.dy, hit: aimInfo.hit, noLine: st.bcam, ammo: st.ammo });
   if (V && st.bcam && !st.play) { const k = bcamKey(); if (k !== bcamK) { bcamK = k; bcamPreview(); } }
   hud(); kick();
 }
@@ -741,10 +745,10 @@ function updateAim() {
 // after the hit it eases out to the side to watch it go in. Before the shot, the round waits at the start of the run.
 let bcamK = '';
 const TWIST = 0.25; // one turn of rifling per 25 cm of travel (about 1 in 10 inches)
-const SPUN = new Set(['bullet', 'hp', 'ap']);
+const SPUN = SA.SPUN;
 function bcamKey() { return [st.src, st.map && st.map.id, st.ammo && st.ammo.id, st.vSet, st.range, st.aim.join(','), st.aimZ].join('|'); }
 function roundSize(spec) {
-  const sp = spec || prep(), art = sp.art || 'pellet', D = sp.d || 0.005;
+  const sp = spec || prep(), art = sp.art || 'shotball', D = sp.d || 0.005;
   const L = ROUND_ART.has(art) ? D : visLen(art, sp.L || sp.m / ((sp.rho || 8000) * Math.PI * D * D / 4), D);
   const Lr = clamp(Math.max(L, D), 1e-4, 60);
   return { art, L: isFinite(L) ? L : D, D, Lr };
@@ -809,11 +813,19 @@ function aimMoved() {
 function turn(d) { st.aim[2] = ((st.aim[2] + d + 540) % 360) - 180; aimMoved(); }
 
 // ------------------------------------------------------------------ damage display
-function curShot() { return st.play ? st.play.res.shot : Infinity; }
+// A round is every shot fired while the last one was still playing out: they share one clock, each starting at the
+// moment it was fired (s.off), so a second round can hit while the first one's fireball is still growing.
 function progFn(tNow) {
-  const cs = curShot();
-  const f = (it, chan) => it.shot < cs ? 1 : it.shot > cs ? 0 : chan ? clamp((tNow - it.t0) / Math.max(it.t1 - it.t0, 1e-12), 0, 1) : ((it.tv != null ? it.tv : it.t) <= tNow ? 1 : 0);
-  f.shot = cs;
+  const R = st.play, first = R && R.shots.length ? R.shots[0].res.shot : Infinity;
+  const offs = R ? new Map(R.shots.map(s => [s.res.shot, s.off])) : null;
+  const f = (it, chan) => {
+    if (it.shot < first) return 1;
+    const off = offs.get(it.shot); if (off == null) return 0;
+    const tl = tNow - off;
+    return chan ? clamp((tl - it.t0) / Math.max(it.t1 - it.t0, 1e-12), 0, 1) : ((it.tv != null ? it.tv : it.t) <= tl ? 1 : 0);
+  };
+  f.shot = R && R.shots.length ? R.shots[R.shots.length - 1].res.shot : Infinity;
+  f.fresh = s => !!offs && offs.has(s);
   return f;
 }
 function capVisFn(tNow) {
@@ -837,25 +849,28 @@ function capRefresh(tNow) {
 }
 function refresh() {
   if (!V || !st.world) return;
+  // mid-round the next frame redraws everything at its own moment
+  if (st.play) { capKey = ''; updateAim(); kick(); return; }
   V.updateDamage(progFn(Infinity));
   capKey = ''; capRefresh(Infinity);
   V.beginProj();
-  if (st.lastRes && st.lastRes.shot === st.world.shots) showEmbedded(st.lastRes);
+  if (st.round && st.round.shots.length) { for (const s of st.round.shots) showEmbedded(s.res); }
+  else if (st.lastRes && st.lastRes.shot === st.world.shots) showEmbedded(st.lastRes);
   V.endProj(); V.setFrags([]);
   updateAim();
 }
 // the physics length is a solid slug of the same mass. A real jacketed bullet is longer (copper is lighter, the nose is
 // hollow under the jacket), so it is drawn about 1.3 x (pistol) to 1.5 x (rifle) longer; missiles, rockets and shells are
 // mostly air and motor, so they get at least their real length-to-calibre ratio
-const MIN_LD = { missile: 8, rpg: 6, pf: 3, shell: 4 };
+const MIN_LD = SA.MIN_LD;
 function visLen(art, L, D) {
   if (SPUN.has(art)) L *= clamp(1.1 + 0.15 * L / D, 1.25, 1.6);
   return MIN_LD[art] ? Math.max(L, D * MIN_LD[art]) : L;
 }
 function projOf(tr, q, z) {
-  const art = tr.role === 'pellet' || (tr.spec && !tr.spec.art) ? 'pellet' : SA.artOf(tr);
+  const art = tr.role === 'pellet' || (tr.spec && !tr.spec.art) ? ((st.ammo && st.ammo.pelletArt) || 'shotball') : SA.artOf(tr);
   const D = q.D || tr.D0, L = ROUND_ART.has(art) ? D : visLen(art, q.L || tr.L0 || D, D);
-  return { key: 't' + tr.id, art, x: q.x, y: q.y, z, ang: q.a, L, D, tumbled: !!q.tu && !ROUND_ART.has(art), minVis: tr.role === 'pellet' ? 0.009 : 0.022 };
+  return { key: 't' + (tr._shot || 0) + '_' + tr.id, art, x: q.x, y: q.y, z, ang: q.a, L, D, tumbled: !!q.tu && !ROUND_ART.has(art), minVis: tr.role === 'pellet' ? 0.009 : 0.022 };
 }
 function showEmbedded(res) {
   for (const tr of res.tracks) {
@@ -866,20 +881,22 @@ function showEmbedded(res) {
 }
 
 // ------------------------------------------------------------------ timeline (sim time -> display time)
-function buildTimeline(res) {
+// shots: [{res, off}], each on the round's clock from its off
+function buildTimeline(shots) {
   const Vw = st.world.view, diag = Math.hypot(Vw[2] - Vw[0], Vw[3] - Vw[1]);
   const S = diag / 1.7;
-  const tracks = res.tracks.filter(t => t.pts.length > 1);
+  const tracks = [];
+  for (const s of shots) for (const tr of s.res.tracks) if (tr.pts.length > 1) tracks.push({ tr, off: s.off });
   let ts = [];
-  for (const tr of tracks) for (const p of tr.pts) ts.push(p.t);
-  for (const e of res.events) ts.push(e.t);
+  for (const { tr, off } of tracks) for (const p of tr.pts) ts.push(p.t + off);
+  for (const s of shots) for (const e of s.res.events) ts.push(e.t + s.off);
   ts.sort((a, b) => a - b);
   const u = [ts[0] || 0], tEps = Math.min(1e-12, ((ts[ts.length - 1] || 0) - (ts[0] || 0)) * 1e-9);
   for (let i = 1; i < ts.length; i++) if (ts[i] - u[u.length - 1] > tEps) u.push(ts[i]);
   ts = u;
   const n = ts.length, rate = new Float64Array(n);
   const inView = (x, y) => x > Vw[0] && x < Vw[2] && y > Vw[1] && y < Vw[3];
-  for (const tr of tracks) {
+  for (const { tr, off } of tracks) {
     const v0 = Math.max(tr.pts[0].v, 1);
     const wgt = tr.role === 'main' || tr.role === 'jet' ? 1 : tr.role === 'pellet' ? 0.85 : 0.5;
     for (let i = 0; i + 1 < tr.pts.length; i++) {
@@ -889,13 +906,14 @@ function buildTimeline(res) {
       let vs = S * Math.max(0.07, Math.sqrt(v / v0)) / wgt;
       if (!inView(a.x, a.y) && !inView(b.x, b.y)) vs *= tr.role === 'main' ? 2.5 : 6;
       const r = ds / vs / dt;
-      const ka = lowerBound(ts, a.t), kb = lowerBound(ts, b.t);
+      const ka = lowerBound(ts, a.t + off), kb = lowerBound(ts, b.t + off);
       for (let k = ka; k < kb; k++) if (r > rate[k]) rate[k] = r;
     }
   }
   const hold = new Float64Array(n);
+  for (const s of shots) {
   let firstImpact = false, nh = 0;
-  for (const e of res.events) {
+  for (const e of s.res.events) {
     let hsec = 0;
     if (e.type === 'impact' && (e.role === 'main' || e.role === 'jet') && !firstImpact) { firstImpact = true; hsec = 0.18; }
     else if (e.type === 'boom') hsec = e.cook ? 0.3 : 0.22;
@@ -903,7 +921,8 @@ function buildTimeline(res) {
     else if (e.type === 'heat' || e.type === 'era') hsec = 0.12;
     else if (e.type === 'goal') hsec = 0.18;
     else if (e.type === 'ricochet' && e.role === 'main') hsec = 0.1;
-    if (hsec && nh < 8 && !reduce) { hold[lowerBound(ts, e.t)] += hsec; nh++; }
+    if (hsec && nh < 8 && !reduce) { hold[lowerBound(ts, e.t + s.off)] += hsec; nh++; }
+  }
   }
   const A = new Float64Array(n), B = new Float64Array(n);
   let tau = 0, flight = 0;
@@ -911,7 +930,7 @@ function buildTimeline(res) {
     A[k] = tau; tau += hold[k]; B[k] = tau;
     if (k + 1 < n) { const d = rate[k] * (ts[k + 1] - ts[k]); tau += d; flight += d; }
   }
-  const target = clamp(flight, 1.4, 6.0);
+  const target = clamp(flight, 1.4, 6.0 * Math.min(shots.length, 3));
   const k = flight > 0 ? target / flight : 1;
   tau = 0;
   for (let i = 0; i < n; i++) {
@@ -1023,16 +1042,34 @@ const sndHeld = wrapSnd(() => { if (!audio()) return; const t = AC.currentTime +
 const sndClick = wrapSnd(() => { if (!audio()) return; tone(AC.currentTime, 1200, 900, 0.03, 0.05, 'square'); });
 
 // ------------------------------------------------------------------ firing + playback
+// the world's damage as it stands, to go back to if time is run back to before a shot and something else is fired
+function worldSnap() {
+  const w = st.world;
+  return { shots: w.shots, parts: w.parts.map(p => [p.gone, p.melted, p.spent]), inj: (w.groups || []).map(G => G.inj) };
+}
+function worldRestore(s) {
+  const w = st.world, k = s.shots, keep = it => !(it.shot > k);
+  w.parts.forEach((p, i) => {
+    for (const key of ['holes', 'chans', 'cracks', 'marks', 'heat', 'dents']) if (p[key]) p[key] = p[key].filter(keep);
+    [p.gone, p.melted, p.spent] = s.parts[i];
+  });
+  (w.groups || []).forEach((G, i) => { G.inj = s.inj[i]; });
+  w.shots = k;
+}
 function fireNow(onDone) {
-  if (st.play) { skipPlay(); return; }
   if (!V) return;
-  const a = prep(), z = st.aimZ;
+  // the daily puzzle is one shot: firing again skips to the end
+  if (st.play && (st.mode !== 'sandbox' || st.play.at == null && st.play.shots.length >= MAX_SHOTS)) { skipPlay(); return; }
+  const R0 = st.round;
+  if (R0 && R0.at != null) branchHere(R0);
+  const a = prep(), z = st.aimZ, snap = worldSnap();
+  if (V.weaponFire) V.weaponFire();
   const saved = prepZ(z, a.d || 0.01);
   let res;
   try { res = Phys.fire(st.world, a, { x: st.aim[0], y: st.aim[1], angle: st.aim[2], range: a.fixed ? 0 : st.range, z }); }
   finally { const fresh = unprepZ(saved); if (res) tagShot(res, z, fresh); }
   st.res = res; st.lastRes = res;
-  startPlay(res, onDone);
+  addShot(res, onDone, snap);
   if (st.mode === 'sandbox') {
     stats.shots++;
     if (st.src === 'preset' && !Object.keys(st.edits).length) {
@@ -1042,8 +1079,9 @@ function fireNow(onDone) {
     store.set('stats', stats);
   }
 }
-function startPlay(res, onDone) {
-  const tl = buildTimeline(res);
+const MAX_SHOTS = 12;
+// what a shot needs to be played: its events (local times), where it hits, the paths drawn behind it
+function prepShot(res) {
   const extra = [];
   for (const tr of res.tracks) if (tr.role === 'main' || tr.role === 'jet' || tr.role === 'pellet') for (const L of tr.layers) if (L.end === 'exit' && L.x1 != null) extra.push({ t: L.t1, type: 'exit', x: L.x1, y: L.y1, mat: L.mat, role: tr.role, track: tr.id, part: L.part });
   const after = res.after || { groups: [] }, W = st.world;
@@ -1078,7 +1116,7 @@ function startPlay(res, onDone) {
   for (const p of W.parts) for (const h of p.holes) if (h.shot === res.shot) crum.push({ t: h.tv != null ? h.tv : h.t, type: 'crumble', part: p, hole: h });
   if (V.planCrumble) V.planCrumble(crum);
   for (const c of crum) extra.push(c);
-  const evs = res.events.map(e => shown.get(e) || e).concat(extra).sort((a, b) => a.t - b.t);
+  const ev = res.events.map(e => shown.get(e) || e).concat(extra).sort((a, b) => a.t - b.t);
   const hit = res.events.find(e => e.type === 'impact' && (e.role === 'main' || e.role === 'jet'));
   const pathTracks = res.tracks.filter(t => (t.role === 'main' || t.role === 'jet' || t.role === 'pellet') && t.pts.length > 1);
   // where the camera should stop chasing: the lead track's last contact with the target
@@ -1086,26 +1124,139 @@ function startPlay(res, onDone) {
   let hold = null;
   if (lead && lead.layers.length) { const L = lead.layers[lead.layers.length - 1]; hold = L.end === 'exit' && L.x1 != null ? { t: L.t1, x: L.x1, y: L.y1 } : null; }
   const firstHit = hit || res.events.find(e => e.type === 'impact') || res.events[0];
-  st.play = { res, tl, T: 0, t: tl.ts[0], tEnd: tl.ts[tl.ts.length - 1], tHit: firstHit ? firstHit.t : tl.ts[0], tailW: 0, ev: evs, ei: 0, onDone, hit, hold, pathIdx: new Map(pathTracks.map((t, i) => [t.id, i])), cine: !reduce, trail: new Map() };
-  clk.t0 = st.play.tHit; clk.t = st.play.t; TC.paused = false;
-  V.setPaths(pathTracks.map(tr => tr.pts.map((p, i) => [p.x, p.y, zAtIdx(tr, i)])));
-  V.resetFollow(); V.setAim(null); V.damageReset(); V.setLive(true);
+  let t0 = Infinity, t1 = -Infinity;
+  for (const tr of res.tracks) if (tr.pts.length) { t0 = Math.min(t0, tr.pts[0].t); t1 = Math.max(t1, tr.pts[tr.pts.length - 1].t); }
+  for (const e of ev) { t0 = Math.min(t0, e.t); t1 = Math.max(t1, e.t); }
+  if (!isFinite(t0)) { t0 = 0; t1 = 0; }
+  const before = {}; for (const g of after.groups || []) if (g.inj) before[g.i] = g.inj.before;
+  return { res, ev, hit, hold, pathTracks, before, t0, t1, tHit: firstHit ? firstHit.t : t0 };
+}
+// shift a local {t, ...} onto the round's clock
+const onClock = (o, off) => o ? Object.assign({}, o, { t: o.t + off }) : null;
+function newRound() {
+  const R = {
+    shots: [], F0: V.roundStart(), tape: { f: [], cS: [], t: [], T: [], ck: [], bs: [], bb: [], fe: [] }, cS: 0,
+    t: 0, T: 0, tl: null, ev: [], ei: 0, tEnd: 0, tHit: 0, hit: null, hold: null, tailW: 0, feff: 1,
+    cine: !reduce, trail: new Map(), pathIdx: new Map(), at: null, dir: 1, ri: 0, ended: false, onDone: null,
+  };
+  st.round = R;
+  V.damageReset();
+  return R;
+}
+// the round's timeline, events and paths, from its shots
+function roundRebuild(R) {
+  R.tl = buildTimeline(R.shots);
+  R.tEnd = Math.max(...R.shots.map(s => s.t1 + s.off));
+  const S = R.shots[R.shots.length - 1];
+  R.tHit = S.tHit + S.off; R.hit = onClock(S.hit, S.off); R.hold = onClock(S.hold, S.off);
+  const all = [];
+  R.pathIdx = new Map();
+  for (const s of R.shots) for (const tr of s.pathTracks) { R.pathIdx.set(s.res.shot + ':' + tr.id, all.length); all.push(tr.pts.map((p, i) => [p.x, p.y, zAtIdx(tr, i)])); }
+  V.setPaths(all);
+}
+function addShot(res, onDone, snap) {
+  let R = st.round;
+  const fresh = !R || !R.shots.length || st.mode !== 'sandbox' || R.ended && !lastBusy || R.shots.length >= MAX_SHOTS;
+  if (fresh) R = newRound();
+  const S = prepShot(res);
+  S.off = R.shots.length ? R.t : 0; S.f = V.frameNo + 1; S.snap = snap;
+  R.shots.push(S);
+  // its events join the ones still to come
+  const done = R.ev.slice(0, R.ei), rest = R.ev.slice(R.ei).concat(S.ev.map(e => ({ e, s: S, at: e.t + S.off })));
+  rest.sort((a, b) => a.at - b.at);
+  R.ev = done.concat(rest);
+  roundRebuild(R);
+  if (R.shots.length === 1) { R.t = R.tl.ts[0]; R.T = 0; } else R.T = invTime(R.tl, R.t);
+  R.tailW = 0; R.ended = false; R.onDone = onDone || null;
+  st.play = R;
+  clk.t0 = R.tHit; clk.t = R.t; TC.paused = false;
+  V.resetFollow(); V.setLive(true);
   if (st.bcam) {
     // the run-up to the hit, slowed to a few seconds whatever the speed, so the target comes at you
     const mt = res.tracks.find(t => t.role === 'main') || res.tracks.find(t => t.role === 'pellet');
-    const r = roundSize(mt && mt.spec && mt.spec.d ? mt.spec : null), p = st.play;
-    const p0 = mt && mt.pts[0], run = p0 && hit ? Math.hypot(hit.x - p0.x, hit.y - p0.y) : 0;
-    const Tw = clamp(run / (V.S * 0.08), 2.5, 5), span = p.tHit - p.t;
-    p.bc = { Lr: r.Lr, rate: span > 0 && !reduce ? span / Tw : 0, spin: 0, last: null, b: 0 }; p.bc.run = p.bc.rate > 0;
+    const r = roundSize(mt && mt.spec && mt.spec.d ? mt.spec : null);
+    const p0 = mt && mt.pts[0], run = p0 && S.hit ? Math.hypot(S.hit.x - p0.x, S.hit.y - p0.y) : 0;
+    const Tw = clamp(run / (V.S * 0.08), 2.5, 5), span = R.tHit - R.t;
+    R.bc = { Lr: r.Lr, rate: span > 0 && !reduce ? span / Tw : 0, spin: 0, last: null, b: 0, shot: res.shot }; R.bc.run = R.bc.rate > 0;
     V.bulletCam(true, r.Lr); V.preview(null);
-  }
-  const before = {}; for (const g of res.after ? res.after.groups : []) if (g.inj) before[g.i] = g.inj.before;
-  V.peopleStart(res.shot, before);
+  } else R.bc = null;
+  if (fresh) { V.peopleStart(res.shot, S.before); tapeRec(R, 0); }
   $('pop').hidden = true; $('stageTip').classList.add('gone');
   sndShot(AMMO_BY[res.ammo.id] || st.ammo);
-  setButtons(); kick();
+  updateAim(); setButtons(); kick();
 }
-function skipPlay() { const p = st.play; if (!p) return; p.T = p.tl.total + p.tl.tail; p.t = p.tEnd; p.tailW = 99; TC.paused = false; kick(); }
+function skipPlay() {
+  const R = st.round; if (!R) return;
+  if (R.at != null) { R.at = R.tape.cS[R.tape.cS.length - 1]; R.dir = 1; TC.paused = false; kick(); return; }
+  const p = st.play; if (!p) return;
+  p.T = p.tl.total + p.tl.tail; p.t = p.tEnd; p.tailW = 99; if (p.bc) p.bc.run = false; TC.paused = false; kick();
+}
+// ---- going back in time. Every frame of the round is written down (tapeRec here, V.record for the view); going back
+// reads those frames back (the screen clock cS picks the frame), so it runs at the pace it was watched at
+function tapeRec(R, dS) {
+  const tp = R.tape; R.cS += dS;
+  tp.f.push(V.frameNo); tp.cS.push(R.cS); tp.t.push(R.t); tp.T.push(R.T); tp.ck.push(clk.t);
+  tp.bs.push(R.bc ? R.bc.spin : 0); tp.bb.push(R.bc ? R.bc.b : 0); tp.fe.push(R.feff || 1);
+}
+function canRewind() { const R = st.round; return !!(R && R.tape.f.length > 1 && st.mode === 'sandbox'); }
+// dir: -1 back, 1 forward (towards the live edge)
+function timeRun(dir) {
+  const R = st.round; if (!canRewind()) return;
+  if (R.at == null) {
+    if (dir > 0) { TC.paused = false; kick(); syncNow(); return; }
+    R.at = R.cS; R.ri = R.tape.f.length - 1;
+  }
+  R.dir = dir; TC.paused = false; st.play = R; V.setLive(false);
+  $('pop').hidden = true;
+  setButtons(); kick(); syncNow();
+}
+function replayStep(R, dS) {
+  const tp = R.tape, n = tp.f.length;
+  R.at += dS * R.dir;
+  if (R.at <= tp.cS[0]) { R.at = tp.cS[0]; if (R.dir < 0) { TC.paused = true; R.dir = 1; syncNow(); } }
+  if (R.at >= tp.cS[n - 1]) { showFrame(R, n - 1, 0); toLive(R); return; }
+  let lo = 0, hi = n - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tp.cS[m] <= R.at) lo = m; else hi = m - 1; }
+  const span = lo + 1 < n ? tp.cS[lo + 1] - tp.cS[lo] : 0;
+  showFrame(R, lo, span > 0 ? (R.at - tp.cS[lo]) / span : 0);
+}
+function showFrame(R, i, a) {
+  const tp = R.tape, j = Math.min(i + 1, tp.f.length - 1), lin = k => tp[k][i] + (tp[k][j] - tp[k][i]) * a;
+  R.ri = i;
+  V.seek(tp.f[i], tp.f[j] === tp.f[i] + 1 ? a : 0);
+  R.t = lin('t'); R.T = lin('T'); clk.t = lin('ck'); R.feff = tp.fe[i];
+  if (R.bc) { R.bc.spin = lin('bs'); R.bc.b = lin('bb'); R.bc.run = false; }
+  drawShot(R, R.t, 0, true);
+}
+// caught up with the live edge
+function toLive(R) {
+  R.at = null; V.goLive();
+  st.play = R.ended ? null : R;
+  V.setLive(!R.ended);
+  if (R.ended) { refresh(); showPop(R.shots[R.shots.length - 1].res); }
+  setButtons(); syncNow();
+}
+// fired while looking back: the moment on screen becomes now, and shots fired after it never happened
+function branchHere(R) {
+  const tp = R.tape, i = R.ri, f = tp.f[i];
+  const k = R.shots.findIndex(s => s.f > f);
+  if (k >= 0) { worldRestore(R.shots[k].snap); R.shots.length = k; }
+  V.goLive(f);
+  for (const key in tp) tp[key].length = i + 1;
+  R.t = tp.t[i]; R.T = tp.T[i]; clk.t = tp.ck[i]; R.cS = tp.cS[i]; R.at = null; R.dir = 1;
+  if (!R.shots.length) { st.round = null; st.play = null; V.setPaths([]); return; }
+  const last = R.shots[R.shots.length - 1].res;
+  st.res = st.lastRes = last;
+  R.ev = [];
+  for (const s of R.shots) for (const e of s.ev) R.ev.push({ e, s, at: e.t + s.off });
+  R.ev.sort((a, b) => a.at - b.at);
+  R.ei = 0; while (R.ei < R.ev.length && R.ev[R.ei].at <= R.t) R.ei++;
+  roundRebuild(R);
+  R.T = invTime(R.tl, R.t);
+  R.ended = false; R.tailW = 0; st.play = R; V.setLive(true);
+  if (R.bc) R.bc.run = false;
+  $('results').hidden = true; $('pop').hidden = true;
+}
 function trackById(res, id) { return res.tracks.find(t => t.id === id); }
 const FXK = {
   metal: { col: '#6c737c', sparks: true, speed: 0.55, size: 0.0028 }, era: { col: '#5f6b33', sparks: true, speed: 0.7, size: 0.005 },
@@ -1150,14 +1301,14 @@ function handleEvent(e, res) {
     case 'ricochet': V.spark(e.x, e.y, z, dx, dy, 24, 0.9); if (e.role === 'main') sndRicochet(); break;
     case 'boom': case 'era': {
       const G = e.grp != null && st.world.groups ? st.world.groups[e.grp] : null, bz = G ? G.zc : z;
-      lastBoom = { x: e.x, y: e.y, z: bz, rf: e.rf || 1.5 * Math.cbrt(e.W || 0.1), t: e.t };
+      lastBoom = { x: e.x, y: e.y, z: bz, rf: e.rf || 1.5 * Math.cbrt(e.W || 0.1), t: e.t, shot: res.shot };
       V.explode({ x: e.x, y: e.y, z: bz, W: e.W, rf: e.rf, hot: e.hot, cook: e.cook, era: e.type === 'era' });
       if (!reduce) V.shake(0.3 + Math.log10(Math.max(e.W || 0.1, 0.01) * 10) * 0.18);
       sndBoom(e.W || 1);
       break;
     }
     case 'crumble': {
-      const from = lastBoom && Math.abs(lastBoom.t - e.t) < 1e-6 ? lastBoom : null;
+      const from = lastBoom && lastBoom.shot === res.shot && Math.abs(lastBoom.t - e.t) < 1e-6 ? lastBoom : null;
       V.crumble(e.part, e.hole, from);
       break;
     }
@@ -1180,93 +1331,111 @@ function handleEvent(e, res) {
     case 'goal': $('stage').classList.remove('hit'); void $('stage').offsetWidth; $('stage').classList.add('hit'); break;
   }
 }
-let raf = 0, lastNow = 0;
+let raf = 0, lastNow = 0, lastBusy = false;
 function kick() { if (!raf && V) raf = requestAnimationFrame(frame); }
 function frame(now) {
   raf = 0;
   const dt = lastNow ? clamp((now - lastNow) / 1000, 0, 0.05) : 1 / 60; lastNow = now;
-  const p = st.play, dS = TC.paused ? 0 : dt;
-  if (p) {
-    let t, done;
-    if (p.bc && p.bc.run) {
-      t = Math.min(p.tHit, p.t + dS * p.bc.rate); done = false; p.feff = 1 / p.bc.rate;
-      if (t >= p.tHit) p.bc.run = false;
-      p.T = invTime(p.tl, t);
-    } else if (TC.auto) {
-      p.T += dS;
-      t = simTime(p.tl, Math.min(p.T, p.tl.total));
-      const f = autoFactor(p.tl, Math.min(p.T, p.tl.total)); if (f) p.feff = f;
-      done = p.T >= p.tl.total + p.tl.tail;
-    } else {
-      // one clock, F times slower than real time; the run-up to the first impact goes at the auto pace until it is
-      // close enough to watch at this speed (else a bullet at 1e9 x slower would take years to arrive)
-      t = p.t + dS / TC.F;
-      const lead = p.tHit - 1.2 / TC.F;
-      if (p.t < lead) t = Math.min(lead, Math.max(t, simTime(p.tl, Math.min(p.T + dS, p.tl.total))));
-      if (t >= p.tEnd) p.tailW += dS;
-      done = p.tailW >= 0.6;
-      p.feff = TC.F;
-    }
-    p.t = t; p.T = TC.auto ? p.T : invTime(p.tl, t);
-    clk.t = t;
-    while (p.ei < p.ev.length && p.ev[p.ei].t <= t) handleEvent(p.ev[p.ei++], p.res);
-    drawShot(p, t, dt);
-    if (done) endPlay();
-  } else if (clk.t0 != null && dS > 0) clk.t += TC.auto ? dS * V.sm : dS / TC.F;
+  const R = st.round, dS = TC.paused ? 0 : dt;
+  let rec = false;
+  if (R && R.at != null) replayStep(R, dS);
+  else {
+    // a frame is written down while the round plays and while what it set off is still moving
+    rec = !!(R && dS > 0 && (st.play || lastBusy));
+    if (rec) V.tick();
+    const p = st.play;
+    if (p) {
+      let t, done;
+      if (p.bc && p.bc.run) {
+        t = Math.min(p.tHit, p.t + dS * p.bc.rate); done = false; p.feff = 1 / p.bc.rate;
+        if (t >= p.tHit) p.bc.run = false;
+        p.T = invTime(p.tl, t);
+      } else if (TC.auto) {
+        p.T += dS;
+        t = Math.max(p.t, simTime(p.tl, Math.min(p.T, p.tl.total)));
+        const f = autoFactor(p.tl, Math.min(p.T, p.tl.total)); if (f) p.feff = f;
+        done = p.T >= p.tl.total + p.tl.tail;
+      } else {
+        // one clock, F times slower than real time; the run-up to the impact goes at the auto pace until it is
+        // close enough to watch at this speed (else a bullet at 1e9 x slower would take years to arrive)
+        t = p.t + dS / TC.F;
+        const lead = p.tHit - 1.2 / TC.F;
+        if (p.t < lead) t = Math.min(lead, Math.max(t, simTime(p.tl, Math.min(p.T + dS, p.tl.total))));
+        if (t >= p.tEnd) p.tailW += dS;
+        done = p.tailW >= 0.6;
+        p.feff = TC.F;
+      }
+      p.t = t; p.T = TC.auto ? p.T : invTime(p.tl, t);
+      clk.t = t;
+      while (p.ei < p.ev.length && p.ev[p.ei].at <= t) { const x = p.ev[p.ei++]; handleEvent(x.e, x.s.res); }
+      drawShot(p, t, dt);
+      if (done) endPlay();
+    } else if (clk.t0 != null && dS > 0) clk.t += TC.auto ? dS * V.sm : dS / TC.F;
+  }
+  if (LZ.on || LZ.beam || lasBusy) lasTick(dt);
   const busy = V.frame(dt, TC);
+  if (rec && st.round === R) { V.record(); tapeRec(R, dS); }
+  lastBusy = busy;
   syncTimebar(now);
-  if ((st.play && !TC.paused) || busy) kick(); else lastNow = 0;
+  if ((st.play && !TC.paused) || busy || lasBusy || LZ.beam) kick(); else lastNow = 0;
 }
-function drawShot(p, t, dt) {
+// rp: replaying (what was written down sets the bullet cam's spin and blend)
+function drawShot(p, t, dt, rp) {
   V.updateDamage(progFn(t));
   capRefresh(t);
   V.beginProj();
   const fr = [];
   let focus = null, focusA = 0;
-  const tTail = TC.auto ? simTime(p.tl, Math.max(0, Math.min(p.T, p.tl.total) - 0.06)) : Math.max(p.tl.ts[0], t - Math.min(0.03 / TC.F, 2e-4));
-  for (const tr of p.res.tracks) {
-    const q = trackAt(tr, t); if (!q) continue;
-    const z = zAtIdx(tr, q.i, q.f);
-    const role = tr.role;
-    if (role === 'main' || role === 'pellet' || role === 'jet') {
-      const pi = p.pathIdx.get(tr.id);
-      if (pi != null) V.pathTo(pi, q.i, q.x, q.y, z);
-      if (role === 'main' || role === 'jet') { focus = [q.x, q.y, z]; const fa = q.b ? Math.atan2(q.b.y - q.q.y, q.b.x - q.q.x) : q.q.a; if (isFinite(fa)) focusA = fa; }
-      if (q.done && !(role !== 'jet' && tr.end === 'stopped')) continue;
-      const a = q.b ? Math.atan2(q.b.y - q.q.y, q.b.x - q.q.x) : q.q.a;
-      if (role === 'jet') { const p0 = tr.pts[0]; V.proj({ key: 'j' + tr.id, jet: { x: p0.x, y: p0.y }, x: q.x, y: q.y, z, ang: a, D: tr.D0 || 0.003 }); }
-      else {
-        const o = projOf(tr, q.q, z); o.x = q.x; o.y = q.y; o.ang = isFinite(a) ? a : q.q.a;
-        // fast enough to light up the air: a glow around it and a plasma streak behind
-        const vq = q.q.v || 0, air = !st.world.vac && !(st.world.medium && st.world.medium.id === 'water');
-        o.v = vq; o.glow = air && !q.done ? clamp((vq - 2500) / 7500, 0, 1) : 0;
-        if (p.bc && role === 'main') {
-          o.hero = true; o.mach = air && !q.done ? vq / 343 : 0;
-          if (SPUN.has(o.art) && !q.done) {
-            // rifling spin, tied to the distance travelled but never faster than 2 turns a second on screen
-            const ls = p.bc.last; if (ls) p.bc.spin += Math.min(Math.hypot(q.x - ls[0], q.y - ls[1]) / TWIST * 6.2832, 12.566 * dt);
-            p.bc.last = [q.x, q.y];
+  const tTail0 = TC.auto ? simTime(p.tl, Math.max(0, Math.min(p.T, p.tl.total) - 0.06)) : Math.max(p.tl.ts[0], t - Math.min(0.03 / TC.F, 2e-4));
+  const lastS = p.shots[p.shots.length - 1];
+  for (const s of p.shots) {
+    const tl = t - s.off, tTail = tTail0 - s.off, sk = s.res.shot + ':';
+    for (const tr of s.res.tracks) {
+      const q = trackAt(tr, tl);
+      const role = tr.role;
+      if (!q) { const pi = p.pathIdx.get(sk + tr.id); if (pi != null) V.pathOff(pi); continue; }
+      const z = zAtIdx(tr, q.i, q.f);
+      if (role === 'main' || role === 'pellet' || role === 'jet') {
+        const pi = p.pathIdx.get(sk + tr.id);
+        if (pi != null) V.pathTo(pi, q.i, q.x, q.y, z);
+        if ((role === 'main' || role === 'jet') && (s === lastS || !focus)) { focus = [q.x, q.y, z]; const fa = q.b ? Math.atan2(q.b.y - q.q.y, q.b.x - q.q.x) : q.q.a; if (isFinite(fa)) focusA = fa; }
+        if (q.done && !(role !== 'jet' && tr.end === 'stopped')) continue;
+        const a = q.b ? Math.atan2(q.b.y - q.q.y, q.b.x - q.q.x) : q.q.a;
+        if (role === 'jet') { const p0 = tr.pts[0]; V.proj({ key: 'j' + s.res.shot + '_' + tr.id, jet: { x: p0.x, y: p0.y }, x: q.x, y: q.y, z, ang: a, D: tr.D0 || 0.003 }); }
+        else {
+          const o = projOf(tr, q.q, z); o.x = q.x; o.y = q.y; o.ang = isFinite(a) ? a : q.q.a;
+          // fast enough to light up the air: a glow around it and a plasma streak behind
+          const vq = q.q.v || 0, air = !st.world.vac && !(st.world.medium && st.world.medium.id === 'water');
+          o.v = vq; o.glow = air && !q.done ? clamp((vq - 2500) / 7500, 0, 1) : 0;
+          if (p.bc && role === 'main' && s === lastS) {
+            o.hero = true; o.mach = air && !q.done ? vq / 343 : 0;
+            if (!rp && SPUN.has(o.art) && !q.done) {
+              // rifling spin, tied to the distance travelled but never faster than 2 turns a second on screen
+              const ls = p.bc.last; if (ls) p.bc.spin += Math.min(Math.hypot(q.x - ls[0], q.y - ls[1]) / TWIST * 6.2832, 12.566 * dt);
+              p.bc.last = [q.x, q.y];
+            }
+            o.spin = p.bc.spin;
           }
-          o.spin = p.bc.spin;
+          V.proj(o);
+          const tk = sk + tr.id;
+          if (o.glow > 0 && !rp) {
+            const pv = p.trail.get(tk);
+            if (pv) V.trail(pv[0], pv[1], pv[2], q.x, q.y, z, vq, o.D, role === 'pellet');
+            p.trail.set(tk, [q.x, q.y, z]);
+          } else p.trail.delete(tk);
         }
-        V.proj(o);
-        if (o.glow > 0) {
-          const pv = p.trail.get(tr.id);
-          if (pv) V.trail(pv[0], pv[1], pv[2], q.x, q.y, z, vq, o.D, role === 'pellet');
-          p.trail.set(tr.id, [q.x, q.y, z]);
-        } else p.trail.delete(tr.id);
+      } else {
+        if (q.done) continue;
+        const qt = trackAt(tr, tTail) || { x: tr.pts[0].x, y: tr.pts[0].y, i: 0, f: 0 };
+        fr.push({ x: q.x, y: q.y, z, tx: qt.x, ty: qt.y, tz: zAtIdx(tr, qt.i, qt.f), s: (q.q.D || tr.D0 || 0.003) * 0.6, c: role === 'frag' ? [0.42, 0.43, 0.45] : [0.66, 0.68, 0.71], rot: tr.id * 1.7 + tl * 4000 });
       }
-    } else {
-      if (q.done) continue;
-      const qt = trackAt(tr, tTail) || { x: tr.pts[0].x, y: tr.pts[0].y, i: 0, f: 0 };
-      fr.push({ x: q.x, y: q.y, z, tx: qt.x, ty: qt.y, tz: zAtIdx(tr, qt.i, qt.f), s: (q.q.D || tr.D0 || 0.003) * 0.6, c: role === 'frag' ? [0.42, 0.43, 0.45] : [0.66, 0.68, 0.71], rot: tr.id * 1.7 + t * 4000 });
     }
   }
   V.endProj(); V.setFrags(fr);
   if (p.bc && focus) {
     if (!p.cine) { if (!p.bc.held && p.hit) { p.bc.held = true; const c = chasePose(p.hit.x, p.hit.y, st.aimZ, focusA, p.bc.Lr, 1); V.bcamPose(c.pos, c.tgt); } }
     else {
-      if (t >= p.tHit) p.bc.b = Math.min(1, p.bc.b + dt / 0.9);
+      if (!rp && t >= p.tHit) p.bc.b = Math.min(1, p.bc.b + dt / 0.9);
       const b = p.bc.b * p.bc.b * (3 - 2 * p.bc.b), c = chasePose(focus[0], focus[1], focus[2], focusA, p.bc.Lr, b);
       V.bcamPose(c.pos, c.tgt);
     }
@@ -1274,15 +1443,15 @@ function drawShot(p, t, dt) {
     const pre = p.hit && t < p.hit.t;
     const Vw = st.world.view, mx = (Vw[2] - Vw[0]) * 0.08, my = (Vw[3] - Vw[1]) * 0.08;
     const fp = pre ? [p.hit.x, p.hit.y, st.aimZ] : p.hold && t > p.hold.t ? [p.hold.x, p.hold.y, st.aimZ] : [clamp(focus[0], Vw[0] - mx, Vw[2] + mx), clamp(focus[1], Vw[1] - my, Vw[3] + my), focus[2]];
-    V.follow(fp[0], fp[1], fp[2], V.S * (st.src === 'bench' ? 0.62 : 0.6), dt);
+    V.follow(fp[0], fp[1], fp[2], V.S * (st.src === 'bench' ? 0.62 : 0.6), dt || 1 / 60);
   }
 }
 function endPlay() {
-  const p = st.play; st.play = null;
-  while (p.ei < p.ev.length) handleEvent(p.ev[p.ei++], p.res);
-  const res = p.res;
+  const p = st.play; st.play = null; p.ended = true;
+  while (p.ei < p.ev.length) { const x = p.ev[p.ei++]; handleEvent(x.e, x.s.res); }
+  const res = p.shots[p.shots.length - 1].res;
   refresh(); V.setLive(false);
-  finishPaths(res);
+  finishPaths(p);
   showPop(res);
   if (res.goalHit) sndGoal(); else sndHeld();
   if (st.mode === 'sandbox') showResults(res);
@@ -1290,13 +1459,12 @@ function endPlay() {
   if (p.onDone) p.onDone(res);
   $('gl').setAttribute('aria-label', `${res.verdict.title}. ${res.verdict.detail}`);
 }
-function finishPaths(res) {
+function finishPaths(R) {
   // put each path's head back on its last real point
-  let i = 0;
-  for (const tr of res.tracks) {
-    if (!((tr.role === 'main' || tr.role === 'jet' || tr.role === 'pellet') && tr.pts.length > 1)) continue;
+  for (const s of R.shots) for (const tr of s.pathTracks) {
+    const i = R.pathIdx.get(s.res.shot + ':' + tr.id); if (i == null) continue;
     const n = tr.pts.length - 1, q = tr.pts[n];
-    V.pathTo(i++, n, q.x, q.y, zAtIdx(tr, n));
+    V.pathTo(i, n, q.x, q.y, zAtIdx(tr, n));
   }
 }
 function showPop(res) {
@@ -1433,7 +1601,7 @@ function graph(res) {
 function recovered(res) {
   const c = $('recArt'), g = c.getContext('2d'), w = c.width, h = c.height;
   g.clearRect(0, 0, w, h);
-  const a = st.ammo, m = res.main, art = a.pellets ? 'pellet' : a.art;
+  const a = st.ammo, m = res.main, art = a.pellets ? (a.pelletArt || 'shotball') : a.art;
   const round = ROUND_ART.has(art);
   const sp = PREP[a.id];
   let L0 = sp.L || sp.m / (sp.rho * Math.PI * sp.d * sp.d / 4), D0 = sp.d;
@@ -1493,24 +1661,31 @@ async function ballisticLimit(res) {
 
 // ------------------------------------------------------------------ buttons, repair, replay
 function setButtons() {
-  const busy = !!st.play;
-  $('fire').textContent = busy ? 'SKIP' : 'FIRE';
-  $('replay').disabled = busy || !st.lastRes || st.lastRes.shot !== st.world.shots;
+  const busy = !!st.play, R = st.round, salvo = st.mode === 'sandbox';
+  // mid-round FIRE adds another shot to it (up to MAX_SHOTS); the daily puzzle keeps one shot, so there it skips
+  $('fire').textContent = busy && (!salvo || R && R.at == null && R.shots.length >= MAX_SHOTS) ? 'SKIP' : 'FIRE';
+  $('fire').title = busy && salvo ? 'Fire another round into this one (Space)' : '';
+  $('replay').disabled = busy || !canRewind();
   $('reset').disabled = busy || st.world.shots === 0;
-  $('pickMap').disabled = busy; $('pickAmmo').disabled = busy; $('speedIn').disabled = busy; $('speedR').disabled = busy; $('addPlate').disabled = busy || st.bench.plates.length >= 10;
+  $('pickMap').disabled = busy; $('pickAmmo').disabled = busy && !salvo; $('speedIn').disabled = busy && !salvo; $('speedR').disabled = busy && !salvo; $('addPlate').disabled = busy || st.bench.plates.length >= 10;
   $('panel').classList.toggle('busy', busy);
+  $('tRev').disabled = !canRewind();
 }
 function repair() {
   if (st.play) return;
   Phys.resetDamage(st.world);
   for (const p of st.world.parts) { p.dents = []; p.petals = []; }
-  st.lastRes = null; limitTok++;
+  st.lastRes = null; st.round = null; limitTok++;
   if (V) { V.damageReset(); V.clearPaths(); V.clearFx(); V.peopleReset(); }
   $('results').hidden = true; setButtons(); refresh();
 }
+// the round again from its first frame, as it was watched
 function replay() {
-  if (st.play || !st.lastRes || st.lastRes.shot !== st.world.shots) return;
-  V.clearFx(); startPlay(st.lastRes);
+  const R = st.round;
+  if (st.play || !canRewind()) return;
+  R.at = R.tape.cS[0]; R.ri = 0; R.dir = 1; TC.paused = false; st.play = R; V.setLive(false);
+  $('pop').hidden = true;
+  setButtons(); kick(); syncNow();
 }
 
 // ------------------------------------------------------------------ pickers
@@ -1521,8 +1696,8 @@ function buildMapTabs() {
   const el = $('mapTabs'); el.innerHTML = '';
   for (const c of ['Plates'].concat(CATS)) {
     const n = c === 'Plates' ? STACKS.length + 1 : MAPS.filter(m => m.cat === c).length; if (!n) continue;
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'tab' + (c === mapTab ? ' on' : ''); b.textContent = c === 'Plates' ? 'Plate bench' : `${c} ${n}`; b.setAttribute('role', 'tab');
-    b.onclick = () => { mapTab = c; buildMapTabs(); buildMapGrid(); };
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'tab' + (c === mapTab && !qOf('mapQ') ? ' on' : ''); b.textContent = c === 'Plates' ? 'Plate bench' : `${c} ${n}`; b.setAttribute('role', 'tab');
+    b.onclick = () => { mapTab = c; $('mapQ').value = ''; buildMapTabs(); buildMapGrid(); };
     el.appendChild(b);
   }
   $('mapCount').textContent = `${MAPS.length} targets · ${stats.breached.length} breached · or build your own`;
@@ -1538,13 +1713,15 @@ function card(el, cur, title, blurb, tag, draw, onPick) {
 }
 function buildMapGrid() {
   const el = $('mapGrid'); el.innerHTML = '';
-  if (mapTab === 'Plates') {
+  if (mapTab === 'Plates' && !qOf('mapQ')) {
     const mine = normBench(store.get('benchCustom', st.bench));
     card(el, st.src === 'bench', 'Your build', `${mine.plates.length} plate${mine.plates.length > 1 ? 's' : ''}: ${mine.plates.map(p => `${fmtMM(p.t)} ${MAT[p.m].name}`).join(', ')}`, 'EDITABLE', c => thumb(c, benchDef(mine), false), () => setBench(mine.plates));
     for (const s of STACKS) card(el, false, s.name, s.blurb, '', c => thumb(c, benchDef(normBench(s)), false), () => setBench(s.plates));
     return;
   }
-  for (const m of MAPS.filter(m => m.cat === mapTab)) {
+  const q = qOf('mapQ'), list = q ? MAPS.filter(m => qHit(q, m.name, m.blurb, m.cat, m.id)) : MAPS.filter(m => m.cat === mapTab);
+  if (q && !list.length) noHits(el, 'No target matches "' + $('mapQ').value.trim() + '".');
+  for (const m of list) {
     card(el, st.src === 'preset' && m.id === st.preset.id, m.name, m.blurb, stats.breached.includes(m.id) ? 'BREACHED' : '', c => thumb(c, m, true), () => setPreset(m.id));
   }
 }
@@ -1552,15 +1729,17 @@ function buildAmmoTabs() {
   const el = $('ammoTabs'); el.innerHTML = '';
   for (const c of AMMO_CATS) {
     const n = AMMO.filter(a => a.cat === c).length; if (!n) continue;
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'tab' + (c === ammoTab ? ' on' : ''); b.textContent = c; b.setAttribute('role', 'tab');
-    b.onclick = () => { ammoTab = c; buildAmmoTabs(); buildAmmoGrid(); };
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'tab' + (c === ammoTab && !qOf('ammoQ') ? ' on' : ''); b.textContent = c; b.setAttribute('role', 'tab');
+    b.onclick = () => { ammoTab = c; $('ammoQ').value = ''; buildAmmoTabs(); buildAmmoGrid(); };
     el.appendChild(b);
   }
   $('ammoCount').textContent = `${AMMO.length} rounds`;
 }
 function buildAmmoGrid() {
   const el = $('ammoGrid'); el.innerHTML = '';
-  for (const a of AMMO.filter(a => a.cat === ammoTab)) {
+  const q = qOf('ammoQ'), list = q ? AMMO.filter(a => qHit(q, a.name, a.info, a.cat, a.id)) : AMMO.filter(a => a.cat === ammoTab);
+  if (q && !list.length) noHits(el, 'No round matches "' + $('ammoQ').value.trim() + '".');
+  for (const a of list) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'cardbtn' + (a.id === st.ammo.id ? ' cur' : '');
     const c = document.createElement('canvas'); c.width = 320; c.height = 140;
     b.appendChild(c); SA.artBox(c, a);
@@ -1569,20 +1748,30 @@ function buildAmmoGrid() {
     el.appendChild(b);
   }
 }
-function openMapSheet() { if (st.play || st.mode !== 'sandbox') return; mapTab = st.src === 'bench' ? 'Plates' : st.preset.cat; buildMapTabs(); buildMapGrid(); openSheet('mapSheet'); }
-function openAmmoSheet() { if (st.play || st.mode !== 'sandbox') return; ammoTab = st.ammo.cat; buildAmmoTabs(); buildAmmoGrid(); openSheet('ammoSheet'); }
+function openMapSheet() { if (st.play || st.mode !== 'sandbox') return; $('mapQ').value = ''; mapTab = st.src === 'bench' ? 'Plates' : st.preset.cat; buildMapTabs(); buildMapGrid(); openSheet('mapSheet'); if (matchMedia('(pointer: fine)').matches) $('mapQ').focus(); }
+function openAmmoSheet() { if (st.mode !== 'sandbox') return; $('ammoQ').value = ''; ammoTab = st.ammo.cat; buildAmmoTabs(); buildAmmoGrid(); openSheet('ammoSheet'); if (matchMedia('(pointer: fine)').matches) $('ammoQ').focus(); }
 $('pickMap').onclick = openMapSheet; $('pickAmmo').onclick = openAmmoSheet;
+// search: every word has to appear somewhere in the name, the description or the group; it looks across all the tabs
+function qOf(id) { const w = $(id).value.trim().toLowerCase().split(/\s+/).filter(Boolean); return w.length ? w : null; }
+function qHit(q, ...f) { const s = f.filter(Boolean).join(' ').toLowerCase(); return q.every(w => s.includes(w)); }
+function noHits(el, t) { const p = document.createElement('p'); p.className = 'nohits'; p.textContent = t; el.appendChild(p); }
+$('mapQ').addEventListener('input', () => { buildMapTabs(); buildMapGrid(); });
+$('ammoQ').addEventListener('input', () => { buildAmmoTabs(); buildAmmoGrid(); });
+for (const id of ['mapQ', 'ammoQ']) $(id).addEventListener('keydown', e => {
+  if (e.key === 'Enter') { const f = $(id === 'mapQ' ? 'mapGrid' : 'ammoGrid').querySelector('.cardbtn'); if (f) { e.preventDefault(); f.click(); } }
+});
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = closeSheets;
 for (const id of ['mapSheet', 'ammoSheet']) $(id).addEventListener('click', e => { if (e.target.id === id) closeSheets(); });
 
 // ------------------------------------------------------------------ input
 const gl = $('gl');
-let downAt = null, hoverRaf = 0;
+let downAt = null;
 gl.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; });
 gl.addEventListener('pointerup', e => {
+  if (LZ.on) return;
   const d = downAt; downAt = null;
-  if (!d || !V || st.play || st.mode !== 'sandbox') return;
-  if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500) return;
+  if (!d || !V || st.mode !== 'sandbox' || st.play && st.bcam) return;
+  if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500 || PR.on && PR.touch) return;
   const h = V.pick(e.clientX, e.clientY);
   if (!h) return;
   const Vw = st.map.view, zr = zRange();
@@ -1592,18 +1781,67 @@ gl.addEventListener('pointerup', e => {
   clearTimeout(tipT); tipT = setTimeout(() => tip.classList.add('gone'), 2200);
 });
 let tipT = 0;
+// the probe: what is at the exact point under the mouse (or a finger held still on the range): its name, temperature
+// and state, kept up to date as it heats, melts or flies (a few times a second while the pointer stays there)
+const probeEl = $('probe');
+const PR = { on: false, x: 0, y: 0, touch: false, last: 0, raf: 0, hold: 0, hide: 0, key: '', moved: false };
+function probeFmt(r) {
+  const c = Math.round(r.T - 273.15), k = Math.round(r.T);
+  return { t: `${c.toLocaleString('en-US')} °C <small>${k.toLocaleString('en-US')} K</small>`, cls: r.T >= 798 ? 'hot' : r.T >= 333 ? 'warm' : '' };
+}
+function probeDraw() {
+  if (!PR.on || !V) return;
+  const r = V.probe(PR.x, PR.y);
+  if (!r) { probeEl.hidden = true; PR.key = ''; return; }
+  const f = probeFmt(r), key = r.name + '|' + r.sub + '|' + f.t + '|' + r.state;
+  if (key !== PR.key) {
+    PR.key = key;
+    probeEl.querySelector('.pr-n').textContent = r.name;
+    probeEl.querySelector('.pr-sub').textContent = r.sub && r.sub !== r.name ? r.sub : '';
+    const t = probeEl.querySelector('.pr-t'); t.innerHTML = f.t; t.className = 'pr-t' + (f.cls ? ' ' + f.cls : '');
+    probeEl.querySelector('.pr-s').textContent = r.state;
+  }
+  probeEl.hidden = false;
+  probePlace();
+}
+// beside the pointer (above a finger, so it is not under it), kept inside the stage
+function probePlace() {
+  if (probeEl.hidden) return;
+  const S = gl.parentNode.getBoundingClientRect(), w = probeEl.offsetWidth, h = probeEl.offsetHeight;
+  let x = PR.x - S.left + 16, y = PR.y - S.top + (PR.touch ? -h - 34 : 18);
+  if (x + w > S.width - 6) x = PR.x - S.left - w - 16;
+  if (y + h > S.height - 6) y = PR.y - S.top - h - 14;
+  x = clamp(x, 6, Math.max(6, S.width - w - 6)); y = clamp(y, 6, Math.max(6, S.height - h - 6));
+  probeEl.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+// read again soon after the pointer moves, and a few times a second while it rests there (things heat, cool and fly)
+function probeLoop(t) {
+  PR.raf = 0;
+  if (!PR.on) return;
+  if (t - PR.last > (PR.moved ? 90 : 280)) { PR.last = t; PR.moved = false; probeDraw(); }
+  PR.raf = requestAnimationFrame(probeLoop);
+}
+function probeAt(x, y, touch) {
+  const was = PR.on;
+  PR.x = x; PR.y = y; PR.touch = touch; PR.on = true; PR.moved = true; clearTimeout(PR.hide);
+  if (!was) { PR.last = performance.now(); probeDraw(); } else probePlace();
+  if (!PR.raf) PR.raf = requestAnimationFrame(probeLoop);
+}
+function probeOff() { PR.on = false; probeEl.hidden = true; PR.key = ''; if (PR.raf) cancelAnimationFrame(PR.raf); PR.raf = 0; }
 gl.addEventListener('pointermove', e => {
-  if (e.pointerType !== 'mouse' || e.buttons || st.play || !V || hoverRaf) return;
-  const cx = e.clientX, cy = e.clientY;
-  hoverRaf = requestAnimationFrame(() => {
-    hoverRaf = 0;
-    const h = V.pick(cx, cy), tip = $('stageTip');
-    if (h && h.part) { tip.textContent = `${h.part.label} · ${h.part.m.name}, ${fmtLen(h.part.thick)}`; tip.classList.remove('gone'); }
-    else if (h && h.cap) { const r = st.world.at(h.x, h.y, 0.001); if (r.part) { tip.textContent = `${r.part.label} · ${r.mat.name}`; tip.classList.remove('gone'); } else tip.classList.add('gone'); }
-    else tip.classList.add('gone');
-  });
+  if (e.pointerType === 'mouse') { if (e.buttons && !LZ.beam) probeOff(); else probeAt(e.clientX, e.clientY, false); return; }
+  if (PR.hold && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) { clearTimeout(PR.hold); PR.hold = 0; }
+  if (PR.on && PR.touch) { PR.x = e.clientX; PR.y = e.clientY; PR.moved = true; probePlace(); }
 });
-gl.addEventListener('pointerleave', () => $('stageTip').classList.add('gone'));
+gl.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') { if (!LZ.on) probeOff(); return; }
+  clearTimeout(PR.hold);
+  const x = e.clientX, y = e.clientY;
+  PR.hold = setTimeout(() => { PR.hold = 0; probeAt(x, y, true); }, 520);
+});
+const probeLift = e => { if (e.pointerType === 'mouse') return; clearTimeout(PR.hold); PR.hold = 0; if (PR.on) PR.hide = setTimeout(probeOff, 1800); };
+gl.addEventListener('pointerup', probeLift); gl.addEventListener('pointercancel', probeLift);
+gl.addEventListener('pointerleave', e => { $('stageTip').classList.add('gone'); if (e.pointerType === 'mouse') probeOff(); });
 const VIEWS = ['default', 'side', 'front', 'back', 'top'];
 let viewIdx = 0;
 function setView(name) { if (!V) return; if (st.bcam) { st.bcam = false; $('bcamBtn').classList.remove('on'); $('bcamBtn').setAttribute('aria-pressed', 'false'); V.bulletCam(false); updateAim(); } viewIdx = Math.max(0, VIEWS.indexOf(name)); V.resetFollow(); V.view(name, { x: st.aim[0], y: st.aim[1], z: st.aimZ }); kick(); }
@@ -1647,8 +1885,15 @@ function setTC(o) {
 function curFactor() { return TC.auto ? (st.play ? st.play.feff || 1 : 1 / Math.max(V ? V.sm : 1, 1e-3)) : TC.F; }
 function nudgeSlow(d) { setTC({ auto: false, F: clamp(Math.pow(10, Math.round((Math.log10(curFactor()) + d) * 4) / 4), 1, 1e12) }); }
 function togglePause() { setTC({ paused: !TC.paused }); }
+function syncNow() { tbKey = ''; syncTimebar(performance.now() + 1e3); }
+// the rewind button: back, or forward again if it is already going back
+function toggleRev() {
+  const R = st.round; if (!canRewind()) return;
+  if (R.at != null && R.dir < 0 && !TC.paused) timeRun(1); else timeRun(-1);
+}
 $('tSlow').addEventListener('input', () => setTC({ auto: false, F: clamp(Math.pow(10, +$('tSlow').value), 1, 1e12) }));
 $('tPause').onclick = togglePause;
+$('tRev').onclick = toggleRev;
 $('tAuto').onclick = () => setTC({ auto: !TC.auto });
 $('tSkip').onclick = () => skipPlay();
 let tbKey = '', tbAt = 0;
@@ -1658,10 +1903,15 @@ function syncTimebar(now) {
   const F = curFactor(), lg = Math.log10(Math.max(F, 1));
   const fac = (TC.auto ? 'Auto: ' : '') + fmtFactor(F) + (F > 1.04 ? ' \u00b7 1 s = ' + fmtDur(1 / F) : '');
   const ck = clk.t0 == null ? '' : (st.play && clk.t < clk.t0 ? fmtDur(clk.t - clk.t0, true) + ' to impact' : fmtDur(clk.t - clk.t0, true) + ' after impact');
-  const key = fac + '|' + ck + '|' + TC.paused + '|' + TC.auto + '|' + !!st.play + '|' + (TC.auto ? lg.toFixed(2) : '');
+  const R = st.round, back = !!(R && R.at != null), rev = back && R.dir < 0;
+  const key = fac + '|' + ck + '|' + TC.paused + '|' + TC.auto + '|' + !!st.play + '|' + (TC.auto ? lg.toFixed(2) : '') + '|' + back + rev + canRewind();
   if (key === tbKey) return;
   tbKey = key;
-  $('tFactor').textContent = TC.paused ? 'Paused \u00b7 ' + fac : fac;
+  $('tFactor').textContent = (TC.paused ? 'Paused \u00b7 ' : rev ? 'Rewinding \u00b7 ' : back ? 'Replay \u00b7 ' : '') + (back ? fmtFactor(F) : fac);
+  $('tRev').disabled = !canRewind();
+  $('tRev').setAttribute('aria-pressed', rev && !TC.paused ? 'true' : 'false');
+  $('tRev').setAttribute('aria-label', rev && !TC.paused ? 'Play forward' : 'Rewind');
+  $('timebar').classList.toggle('back', back);
   $('tClock').textContent = ck;
   if (TC.auto || document.activeElement !== $('tSlow')) $('tSlow').value = clamp(lg, 0, 12).toFixed(2);
   $('tSlow').setAttribute('aria-valuetext', fmtFactor(F));
@@ -1669,6 +1919,7 @@ function syncTimebar(now) {
   $('tAuto').classList.toggle('on', TC.auto); $('tAuto').setAttribute('aria-pressed', TC.auto ? 'true' : 'false');
   $('tPause').setAttribute('aria-pressed', TC.paused ? 'true' : 'false'); $('tPause').setAttribute('aria-label', TC.paused ? 'Play' : 'Pause');
   $('tSkip').hidden = !st.play;
+  $('tSkip').title = back ? 'Back to now' : 'Jump to the end of this shot';
 }
 document.addEventListener('keydown', e => {
   if (!$('intro').hidden || !$('about').hidden || !$('dailyDone').hidden) {
@@ -1681,18 +1932,24 @@ document.addEventListener('keydown', e => {
   if (e.key === ' ' || e.key === 'Enter') {
     if (tag === 'BUTTON' || tag === 'SUMMARY') return;
     e.preventDefault();
+    if (LZ.on && e.key === ' ') { if (!e.repeat && !LZ.beam) lasKeyStart(); return; }
     if (st.mode === 'sandbox') fireNow(); else if (st.play) skipPlay();
     return;
   }
   const k = e.key.toLowerCase();
+  if (k === 'h') { if (st.mode === 'sandbox') setLaser(!LZ.on); return; }
+  if (k === 'x' && LZ.on) { setLasMode(-LZ.mode); return; }
   if (k === 'c') { toggleCut(); return; }
   if (k === 'n') { if (!$('dioBtn').hidden && !$('dioBtn').disabled) toggleDress(); return; }
   if (k === 'b') { toggleBcam(); return; }
-  if (k === 'p') { togglePause(); return; }
+  if (k === 'p' || k === 'k') { togglePause(); return; }
+  if (k === 'j') { timeRun(-1); return; }
+  if (k === 'l') { const R = st.round; if (R && R.at != null) timeRun(1); else if (TC.paused) togglePause(); return; }
   if (k === ',' || k === '<') { nudgeSlow(0.25); return; }
   if (k === '.' || k === '>') { nudgeSlow(-0.25); return; }
   if (k === 'v') { setView(VIEWS[(viewIdx + 1) % VIEWS.length]); return; }
-  if (st.mode !== 'sandbox' || st.play) return;
+  if (st.mode !== 'sandbox') return;
+  if (st.play && !(e.key.startsWith('Arrow') || k === 'q' || k === 'e' || k === 'a' || k === '-' || k === '_' || k === '=' || k === '+')) return;
   if (e.key === 'ArrowUp') { nudgeAim(1, 0, e.shiftKey); e.preventDefault(); }
   else if (e.key === 'ArrowDown') { nudgeAim(-1, 0, e.shiftKey); e.preventDefault(); }
   else if (e.key === 'ArrowLeft') { nudgeAim(0, -1, e.shiftKey); e.preventDefault(); }
@@ -1713,7 +1970,7 @@ $('range').addEventListener('input', () => {
 });
 $('fire').onclick = () => fireNow();
 $('replay').onclick = replay; $('reset').onclick = repair;
-$('aimReset').onclick = () => { if (st.play) return; st.aim = st.map.aim.slice(); st.aimZ = 0; aimMoved(); };
+$('aimReset').onclick = () => { if (st.play && st.mode !== 'sandbox') return; st.aim = st.map.aim.slice(); st.aimZ = 0; aimMoved(); };
 const hold = (el, fn) => {
   let t1 = 0, t2 = 0;
   const stop = () => { clearTimeout(t1); clearInterval(t2); };
@@ -1721,12 +1978,13 @@ const hold = (el, fn) => {
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, stop);
   el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); fn(); } });
 };
-hold($('angUp'), () => { if (!st.play) turn(1); }); hold($('angDn'), () => { if (!st.play) turn(-1); });
+const aimOk = () => !st.play || st.mode === 'sandbox';
+hold($('angUp'), () => { if (aimOk()) turn(1); }); hold($('angDn'), () => { if (aimOk()) turn(-1); });
 
 const ICON_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>';
 const ICON_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
 function setMuteIcon() { $('mute').innerHTML = st.muted ? ICON_OFF : ICON_ON; $('mute').setAttribute('aria-label', st.muted ? 'Unmute sound' : 'Mute sound'); }
-$('mute').onclick = () => { st.muted = !st.muted; store.set('muted', st.muted); setMuteIcon(); if (!st.muted) sndClick(); };
+$('mute').onclick = () => { lasStop(); st.muted = !st.muted; store.set('muted', st.muted); setMuteIcon(); if (!st.muted) sndClick(); };
 $('help').onclick = () => { $('about').hidden = false; $('aboutClose').focus(); };
 $('aboutClose').onclick = () => { $('about').hidden = true; };
 
@@ -1762,7 +2020,7 @@ function dailyState() {
 }
 function enterDaily() {
   if (st.play) return;
-  st.mode = 'daily';
+  st.mode = 'daily'; setLaser(false); $('lasBtn').hidden = true;
   $('mDaily').classList.add('on'); $('mSandbox').classList.remove('on');
   $('mDaily').setAttribute('aria-selected', 'true'); $('mSandbox').setAttribute('aria-selected', 'false');
   $('sandboxCtl').hidden = true; $('dailyCtl').hidden = false; $('results').hidden = true;
@@ -1829,7 +2087,7 @@ $('ddShare').onclick = async () => {
 $('ddSandbox').onclick = () => { $('dailyDone').hidden = true; enterSandbox(); };
 function enterSandbox() {
   if (st.play) return;
-  st.mode = 'sandbox'; st.daily = null;
+  st.mode = 'sandbox'; st.daily = null; $('lasBtn').hidden = false;
   $('mSandbox').classList.add('on'); $('mDaily').classList.remove('on');
   $('mSandbox').setAttribute('aria-selected', 'true'); $('mDaily').setAttribute('aria-selected', 'false');
   $('sandboxCtl').hidden = false; $('dailyCtl').hidden = true;
@@ -1868,6 +2126,7 @@ if (V) {
   new ResizeObserver(() => { V.resize(); kick(); }).observe($('stage'));
   V.resize();
   V.controls.addEventListener('change', kick);
+  await V.dioReady; // the scene files (dio/*.js) register before the first target loads
 }
 bootSandbox();
 setTimeout(() => $('stageTip').classList.add('gone'), 5000);
@@ -1876,5 +2135,107 @@ self.__breach = {
   st, MAPS, AMMO, STACKS, fire: () => fireNow(), skip: skipPlay, setPreset, setBench, setAmmo, enterDaily, enterSandbox, repair, toggleCut, setView,
   setTC, busy: () => !!st.play, verdict: () => st.lastRes && st.lastRes.verdict, view: V,
   aimAt: (y, z) => { st.aim[1] = y; st.aimZ = z; aimMoved(); },
+  setSpeed, timeRun, replay, round: () => st.round,
   presetDef, layersOf, layerInfo, flat, polyThick, polyOfRaw, minorAxis, extentAlong, isStrip,
 };
+
+// ---------- the laser: hold on anything to heat it up or cool it down
+const lasP = v => Math.pow(10, 9 * v / 1000);
+const lasW = v => 0.001 * Math.pow(500, v / 1000);
+function fmtW(P) { const u = [[1e9, 'GW'], [1e6, 'MW'], [1e3, 'kW'], [1, 'W']].find(q => P >= q[0]) || [1, 'W']; const x = P / u[0]; return (x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(1).replace(/\.0$/, '') : x.toFixed(2).replace(/0$/, '').replace(/\.0$/, '')) + ' ' + u[1]; }
+function lasLen(m) { return m >= 0.1 ? Math.round(m * 100) + ' cm' : m >= 0.01 ? (m * 100).toFixed(1).replace(/\.0$/, '') + ' cm' : (m * 1000).toFixed(1).replace(/\.0$/, '') + ' mm'; }
+function lasSync() {
+  LZ.P = lasP(+$('lasPow').value); LZ.w = lasW(+$('lasW').value);
+  $('lasPowV').textContent = fmtW(LZ.P); $('lasWV').textContent = lasLen(LZ.w);
+  const I = LZ.P / (Math.PI * (LZ.w / 2) ** 2) / 1e4;
+  $('lasI').textContent = (LZ.mode > 0 ? 'Heating' : 'Cooling') + ' at ' + fmtW(I).replace(/ (\w+)$/, ' $1/cm\u00b2');
+}
+function setLasMode(m) {
+  LZ.mode = m > 0 ? 1 : -1;
+  $('lasHeat').classList.toggle('on', LZ.mode > 0); $('lasHeat').setAttribute('aria-pressed', LZ.mode > 0);
+  $('lasCool').classList.toggle('on', LZ.mode < 0); $('lasCool').setAttribute('aria-pressed', LZ.mode < 0);
+  $('lasPanel').classList.toggle('cool', LZ.mode < 0);
+  lasSync();
+}
+function setLaser(on) {
+  LZ.on = !!(on && V && st.mode === 'sandbox');
+  if (!LZ.on && LZ.beam) lasEnd();
+  $('lasBtn').classList.toggle('on', LZ.on); $('lasBtn').setAttribute('aria-pressed', LZ.on);
+  $('lasPanel').hidden = !LZ.on;
+  gl.classList.toggle('lasing', LZ.on);
+  if (V && V.controls) {
+    // the left button (one finger) fires the beam; the camera turns with the right button (two fingers)
+    V.controls.mouseButtons.LEFT = LZ.on ? -1 : 0; V.controls.mouseButtons.RIGHT = LZ.on ? 0 : 2;
+    V.controls.touches.ONE = LZ.on ? -1 : 0;
+  }
+  if (LZ.on) lasSync();
+  kick();
+}
+function lasBegin(x, y) { LZ.cx = x; LZ.cy = y; LZ.beam = true; lasStart(); kick(); }
+function lasEnd() { LZ.beam = false; LZ.key = false; LZ.pid = null; lasStop(); }
+// the keyboard beams at the aim marker (move it with the arrows)
+function lasKeyAim() {
+  const r = gl.getBoundingClientRect(), v = new V.camera.position.constructor(st.aim[0], st.aim[1], st.aimZ).project(V.camera);
+  LZ.cx = r.left + (v.x + 1) / 2 * r.width; LZ.cy = r.top + (1 - v.y) / 2 * r.height;
+}
+function lasKeyStart() { LZ.key = true; lasKeyAim(); lasBegin(LZ.cx, LZ.cy); probeAt(LZ.cx, LZ.cy, false); }
+document.addEventListener('keyup', e => { if (e.key === ' ' && LZ.key) lasEnd(); });
+gl.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse') LZ.touches++;
+  if (!LZ.on) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (LZ.touches > 1) { if (LZ.beam) lasEnd(); return; }
+  LZ.pid = e.pointerId; lasBegin(e.clientX, e.clientY);
+  if (e.pointerType !== 'mouse') probeAt(e.clientX, e.clientY, true);
+});
+gl.addEventListener('pointermove', e => { if (LZ.beam && e.pointerId === LZ.pid) { LZ.cx = e.clientX; LZ.cy = e.clientY; } });
+for (const ev of ['pointerup', 'pointercancel']) gl.addEventListener(ev, e => {
+  if (e.pointerType !== 'mouse') LZ.touches = Math.max(0, LZ.touches - 1);
+  if (LZ.beam && e.pointerId === LZ.pid) lasEnd();
+});
+window.addEventListener('blur', () => { if (LZ.beam) lasEnd(); });
+function lasTick(dt) {
+  if (!V || !V.laserStep) return;
+  if (LZ.key) { lasKeyAim(); if (PR.on) { PR.x = LZ.cx; PR.y = LZ.cy; PR.moved = true; } }
+  const r = gl.getBoundingClientRect();
+  const b = LZ.beam ? { on: true, cx: LZ.cx, cy: LZ.cy, ndcX: (LZ.cx - r.left) / r.width * 2 - 1, ndcY: -((LZ.cy - r.top) / r.height) * 2 + 1, mode: LZ.mode, P: LZ.P, w: LZ.w } : null;
+  const res = V.laserStep(dt, b);
+  lasBusy = res.busy;
+  if (res.holes) { capKey = ''; if (!st.play) refresh(); }
+  lasSound(res.spot);
+}
+// sound: a hum that rises with the power; sizzle when something melts or burns, a hiss when it freezes
+function lasStart() {
+  const a = audio(); if (!a || LZ.snd) return;
+  const t = a.currentTime, g = a.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.1, t + 0.08); g.connect(master);
+  const o1 = a.createOscillator(); o1.type = 'sawtooth';
+  const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700; o1.connect(lp); lp.connect(g);
+  const o2 = a.createOscillator(); o2.type = 'sine'; const g2 = a.createGain(); g2.gain.value = 0.5; o2.connect(g2); g2.connect(g);
+  const n = a.createBufferSource(); n.buffer = noiseBuf; n.loop = true;
+  const nf = a.createBiquadFilter(); nf.type = 'bandpass'; nf.Q.value = 0.7; const ng = a.createGain(); ng.gain.value = 0.02;
+  n.connect(nf); nf.connect(ng); ng.connect(g);
+  o1.start(t); o2.start(t); n.start(t, Math.random());
+  LZ.snd = { g, o1, o2, n, nf, ng };
+  lasSound(null);
+}
+function lasStop() {
+  const s = LZ.snd; LZ.snd = null; if (!s || !AC) return;
+  const t = AC.currentTime;
+  s.g.gain.cancelScheduledValues(t); s.g.gain.setValueAtTime(Math.max(s.g.gain.value, 0.0001), t); s.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+  for (const x of [s.o1, s.o2, s.n]) x.stop(t + 0.15);
+}
+function lasSound(sp) {
+  const s = LZ.snd; if (!s || !AC) return;
+  const t = AC.currentTime, lg = Math.log10(Math.max(LZ.P, 1));
+  s.o1.frequency.setTargetAtTime(LZ.mode > 0 ? 55 + 9 * lg : 110 + 14 * lg, t, 0.05);
+  s.o2.frequency.setTargetAtTime(LZ.mode > 0 ? 220 + 40 * lg : 900 + 60 * lg, t, 0.05);
+  let nz = LZ.mode > 0 ? 0.03 : 0.12;
+  if (sp) { if (sp.fire > 0 || sp.T >= sp.m.melt * 0.95) nz = 0.45; else if (sp.T < 250) nz = 0.3; }
+  s.ng.gain.setTargetAtTime(nz, t, 0.06); s.nf.frequency.setTargetAtTime(LZ.mode > 0 ? 2400 : 6500, t, 0.1);
+}
+$('lasBtn').onclick = () => setLaser(!LZ.on);
+$('lasHeat').onclick = () => setLasMode(1);
+$('lasCool').onclick = () => setLasMode(-1);
+$('lasPow').addEventListener('input', lasSync); $('lasW').addEventListener('input', lasSync);
+lasSync();

@@ -37,9 +37,22 @@
         <span class="vsep" aria-hidden="true"></span>
         <button class="vb tog" type="button" id="cutBtn" aria-pressed="false">Cutaway</button>
         <button class="vb tog" type="button" id="dioBtn" aria-pressed="true" hidden>Scene</button>
+        <span class="vsep" aria-hidden="true"></span>
+        <button class="vb tog las" type="button" id="lasBtn" aria-pressed="false" aria-label="Laser: hold on anything to heat it up or cool it down">Laser</button>
+      </div>
+      <div class="laspanel" id="lasPanel" hidden role="group" aria-label="Laser">
+        <div class="las-mode">
+          <button type="button" class="lm on" id="lasHeat" aria-pressed="true">Heat</button>
+          <button type="button" class="lm" id="lasCool" aria-pressed="false">Cool</button>
+        </div>
+        <label class="las-row"><span>Power</span><input type="range" id="lasPow" min="0" max="1000" value="444" aria-label="Laser power"><b id="lasPowV">10 kW</b></label>
+        <label class="las-row"><span>Beam</span><input type="range" id="lasW" min="0" max="1000" value="482" aria-label="Beam width"><b id="lasWV">2 cm</b></label>
+        <p class="las-i" id="lasI"></p>
+        <p class="las-tip">Hold on anything to beam it. Right-drag or two fingers turn the camera. H laser, X heat or cool, Space beams at the aim.</p>
       </div>
       <div class="pop" id="pop" hidden aria-live="polite"></div>
       <div class="timebar" id="timebar" role="group" aria-label="Slow motion">
+        <button class="tb-btn tb-rev" type="button" id="tRev" aria-label="Rewind" aria-pressed="false" title="Rewind, press again to play forward (J back, K pause, L forward)" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.6 2.8 L1.4 8 L7.6 13.2 Z"/><path d="M14.6 2.8 L8.4 8 L14.6 13.2 Z"/></svg></button>
         <button class="tb-btn tb-play" type="button" id="tPause" aria-label="Pause" aria-pressed="false" title="Pause (P)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect class="i-pause" x="3.5" y="2.5" width="3.2" height="11" rx="1"/><rect class="i-pause" x="9.3" y="2.5" width="3.2" height="11" rx="1"/><path class="i-play" d="M4.5 2.6 L13.2 8 L4.5 13.4 Z"/></svg></button>
         <div class="tb-mid">
           <input type="range" id="tSlow" min="0" max="12" step="0.05" value="4" aria-label="Slow motion, how many times slower than real time" title="Slower to the right (, and . keys)">
@@ -48,7 +61,8 @@
         <button class="tb-btn tb-auto on" type="button" id="tAuto" aria-pressed="true" title="Let the game pick the pace">Auto</button>
         <button class="tb-btn" type="button" id="tSkip" hidden title="Jump to the end of this shot">Skip</button>
       </div>
-      <div class="stage-tip" id="stageTip">Drag to orbit, pinch or scroll to zoom. Tap the target to aim.</div>
+      <div class="stage-tip" id="stageTip">Drag to orbit, pinch or scroll to zoom. Tap the target to aim. Hover (or hold a finger on) anything to read it.</div>
+      <div class="probe" id="probe" hidden aria-hidden="true"><b class="pr-n"></b><span class="pr-sub"></span><span class="pr-t"></span><span class="pr-s"></span></div>
       <div class="glfail" id="glFail" hidden><b>3D is switched off</b><span>This browser could not start WebGL, so the range cannot be drawn. A recent Chrome, Edge, Firefox or Safari will work.</span></div>
     </div>
 
@@ -105,7 +119,7 @@
           <button class="btn ghost" id="replay" type="button" disabled>Replay</button>
           <button class="btn ghost" id="reset" type="button" disabled>Repair</button>
         </div>
-        <p class="keys">Space fire / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round</p>
+        <p class="keys">Space fire (again mid-shot for a salvo) / J rewind / K pause / L forward / R repair / arrows move aim / Q E angle / - = speed / [ ] range / C cutaway / N scene / B bullet cam / V camera / T target / A round / H laser / X heat or cool</p>
       </section>
 
       <section class="controls" id="dailyCtl" hidden>
@@ -144,6 +158,7 @@
 <div class="sheet" id="mapSheet" hidden role="dialog" aria-modal="true" aria-label="Choose a target">
   <div class="sheet-card">
     <div class="sheet-head"><b>Choose a target</b><span class="count" id="mapCount"></span><button class="icon" type="button" data-close aria-label="Close">x</button></div>
+    <input class="sheet-q" id="mapQ" type="search" placeholder="Search targets: tank, vault, glass..." aria-label="Search targets" autocomplete="off" spellcheck="false">
     <div class="tabs" id="mapTabs" role="tablist"></div>
     <div class="grid maps" id="mapGrid"></div>
   </div>
@@ -153,6 +168,7 @@
 <div class="sheet" id="ammoSheet" hidden role="dialog" aria-modal="true" aria-label="Choose a round">
   <div class="sheet-card">
     <div class="sheet-head"><b>Choose a round</b><span class="count" id="ammoCount"></span><button class="icon" type="button" data-close aria-label="Close">x</button></div>
+    <input class="sheet-q" id="ammoQ" type="search" placeholder="Search rounds: 50, tungsten, missile..." aria-label="Search rounds" autocomplete="off" spellcheck="false">
     <div class="tabs" id="ammoTabs" role="tablist"></div>
     <div class="grid ammo" id="ammoGrid"></div>
   </div>
@@ -163,7 +179,7 @@
   <div class="card">
     <div class="logo" id="logo"></div>
     <h1>BREACH</h1>
-    <p class="lede">An armour sandbox in 3D. Stack your own plates or load one of a hundred real targets, pick from seventy rounds, and <b>watch it go through, or not</b>, in slow motion. Every layer is worked out with real penetration physics.</p>
+    <p class="lede">An armour sandbox in 3D. Stack your own plates or load one of a hundred real targets, pick from over a hundred rounds, and <b>watch it go through, or not</b>, in slow motion. Every layer is worked out with real penetration physics.</p>
     <div class="stats" id="stats"></div>
     <button class="btn big" id="goSandbox" type="button">Open the range</button>
     <button class="btn ghost" id="goDaily" type="button">Today's five calls</button>
@@ -180,6 +196,7 @@
     <p><b>Thin plates.</b> A sheet can only resist as hard as it can shear and stretch around the hole, so it dishes, petals or gives up a plug long before a thick block would.</p>
     <p><b>Shaped charges.</b> Rockets and missiles fire a copper jet at 8 km/s. Reactive tiles cut the jet, slat cages catch the warhead, tandem warheads beat both.</p>
     <p><b>The 3D view.</b> The physics runs in the plane of the shot; the cutaway shows that exact slice. Fragments and pellets spread out of it for the picture.</p>
+    <p><b>The laser.</b> Turn on Laser and hold on anything to heat it up or cool it down. Metal glows red, then orange, then white, and melts through when you hold long enough. Wood, plastic and the leaves catch fire. Cool it and it frosts over, down to a few kelvin. Hover anything to read its temperature.</p>
     <p class="dim">Numbers are tuned against published test results: armour ratings, gel and water depths, concrete penetration. It is a model, not a ballistics lab.</p>
     <button class="btn" id="aboutClose" type="button">Got it</button>
   </div>

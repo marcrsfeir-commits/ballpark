@@ -287,11 +287,12 @@ export function look(name, o = {}) {
     vent: { map: T.vent(), rep: [1, 1], color: '#ffffff', rough: 0.6, metal: 0.5 },
     flag: { color: '#1f3a6b', rough: 0.85, metal: 0 },
   }[name];
-  return Object.assign({}, L, o);
+  return Object.assign({ name }, L, o);
 }
 // apply a look to a MeshStandardMaterial (map repeat is per material, so the map is cloned when it has to differ)
 export function applyLook(m, L) {
   if (!L) return m;
+  if (L.name) m.userData.look = L.name;
   if (L.color) m.color.set(L.color);
   if (L.rough != null) m.roughness = L.rough;
   if (L.metal != null) m.metalness = L.metal;
@@ -308,15 +309,20 @@ export function applyLook(m, L) {
 // ------------------------------------------------------------------ the dioramas
 export const DIORAMAS = {};
 export function hasDiorama(id) { return !!DIORAMAS[id]; }
+// the other scenes live in dio/<category>.js, each exporting SCENES = { mapId: k => {...} }. They load in parallel
+// and a broken file only loses its own category (a warning, the plain slice instead)
+export const DIO_FILES = ['everyday', 'walls', 'cars', 'armour', 'military', 'vaults', 'fort', 'nature', 'air', 'weird'];
+export const dioReady = Promise.allSettled(DIO_FILES.map(f => import('./dio/' + f + '.js').then(m => { Object.assign(DIORAMAS, m.SCENES || {}); })))
+  .then(rs => rs.forEach((r, i) => { if (r.status === 'rejected') console.warn('BREACH scenes failed to load: dio/' + DIO_FILES[i] + '.js', r.reason); }));
 
-// a few low trees (trunk + two flat-shaded crowns), instanced by the caller through the batcher
-function tree(B, x, z, h, R) {
-  B.add('bark', cyl([x, 0, z], [x, h * 0.45, z], h * 0.045, h * 0.03, 7));
-  const c1 = new THREE.IcosahedronGeometry(h * 0.3, 1); c1.translate(x, h * 0.62, z); jiggle(c1, R, h * 0.05);
-  const c2 = new THREE.IcosahedronGeometry(h * 0.22, 1); c2.translate(x + h * 0.1, h * 0.84, z - h * 0.05); jiggle(c2, R, h * 0.04);
+// a few low trees (trunk + two flat-shaded crowns), instanced by the caller through the batcher; y0 = ground height
+export function tree(B, x, z, h, R, y0 = 0) {
+  B.add('bark', cyl([x, y0, z], [x, y0 + h * 0.45, z], h * 0.045, h * 0.03, 7));
+  const c1 = new THREE.IcosahedronGeometry(h * 0.3, 1); c1.translate(x, y0 + h * 0.62, z); jiggle(c1, R, h * 0.05);
+  const c2 = new THREE.IcosahedronGeometry(h * 0.22, 1); c2.translate(x + h * 0.1, y0 + h * 0.84, z - h * 0.05); jiggle(c2, R, h * 0.04);
   B.add(R() < 0.5 ? 'leaf' : 'leaf2', c1); B.add('leaf2', c2);
 }
-function jiggle(g, R, a) {
+export function jiggle(g, R, a) {
   const p = g.attributes.position, seen = new Map();
   for (let i = 0; i < p.count; i++) {
     const k = p.getX(i).toFixed(4) + ',' + p.getY(i).toFixed(4) + ',' + p.getZ(i).toFixed(4);
