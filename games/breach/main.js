@@ -1303,6 +1303,15 @@ function handleEvent(e, res) {
       const G = e.grp != null && st.world.groups ? st.world.groups[e.grp] : null, bz = G ? G.zc : z;
       lastBoom = { x: e.x, y: e.y, z: bz, rf: e.rf || 1.5 * Math.cbrt(e.W || 0.1), t: e.t, shot: res.shot };
       V.explode({ x: e.x, y: e.y, z: bz, W: e.W, rf: e.rf, hot: e.hot, cook: e.cook, era: e.type === 'era' });
+      // the round itself going off (not a cook-off or armour tile): its case tears apart
+      if (e.type === 'boom' && e.grp == null && !e.cook && V.casingBurst) {
+        const mt = res.tracks.find(t => t.role === 'main' && t.end === 'detonated' && t.pts.length && Math.abs(t.pts[t.pts.length - 1].t - e.t) < 1e-3);
+        const sp = mt && mt.spec, fill = sp ? (sp.he && sp.he.kg) || (sp.heat && sp.heat.kg) || 0 : 0;
+        if (mt && fill > 0) {
+          const q = mt.pts[mt.pts.length - 1];
+          V.casingBurst({ x: q.x, y: q.y, z: zAtIdx(mt, mt.pts.length - 1), ang: q.a, D: q.D || mt.D0, L: projOf(mt, q, 0).L, caseKg: Math.max(0.05, mt.m0 - fill), fillKg: fill, col: SA.paintOf ? SA.paintOf(SA.artOf(mt)) : null });
+        }
+      }
       if (!reduce) V.shake(0.3 + Math.log10(Math.max(e.W || 0.1, 0.01) * 10) * 0.18);
       sndBoom(e.W || 1);
       break;

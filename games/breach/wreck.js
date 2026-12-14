@@ -155,7 +155,7 @@ function plan(x, y, z, vx, vy, vz, k, floor, bounce, half, a) {
 const P = { x: 0, y: 0, z: 0 };
 function segOf(segs, t) { let s = segs[0]; for (let i = 1; i < segs.length; i++) if (segs[i].t0 <= t) s = segs[i]; return s; }
 
-export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
+export function makeWreck({ env, coarse, reduce, onBreak, shield, anchor }) {
   // ---- the body texture and the uniforms every patched material shares
   let rows = 64;
   let data = new Float32Array(TEXW * rows * 4);
@@ -243,6 +243,102 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
     }
   }
 
+  // a geometry drawn with shared vertices is unshared first, so each triangle can belong to a body of its own
+  function flatten(info) {
+    let geo = null; for (const [g, inf] of geos) if (inf === info) { geo = g; break; }
+    if (!geo || info.flat) return geo;
+    const ng = geo.index ? geo.toNonIndexed() : geo;
+    if (!ng.attributes.aBody || ng.attributes.aBody.count !== ng.attributes.position.count) ng.setAttribute('aBody', new THREE.BufferAttribute(new Float32Array(ng.attributes.position.count), 1));
+    if (ng !== geo) { for (const m of info.meshes) m.geometry = ng; geos.delete(geo); geos.set(ng, info); if (geo !== info.orig) geo.dispose(); }
+    info.flat = true;
+    return ng;
+  }
+  // ---- what a blast leaves hanging. A coarse grid of the scenery round the blast: the cells a triangle covers are
+  // joined, filled neighbours are joined, and a group of cells stands if it reaches the ground, a standing part of the
+  // target (anchor) or the edge of the searched box (what lies beyond is taken as holding). Run with and without what
+  // this blast broke loose: what stood before and stands no more falls. Returns the falling pieces, as triangle lists.
+  function hanging(G, ox, oy, oz, reach, fl) {
+    if (env.vac || fl == null || !G.bodies.length) return [];
+    const cs = clamp(reach / 48, 0.12, 0.45), N = Math.ceil(2 * reach / cs) + 1;
+    const X0 = ox - reach, Y0 = Math.max(fl - cs, oy - reach), Z0 = oz - reach;
+    const first = G.bodies[0].id, cell = new Map(), cX = [], cY = [], cZ = [], tris = [];
+    const cellOf = (x, y, z) => {
+      const i = Math.floor((x - X0) / cs), j = Math.floor((y - Y0) / cs), k = Math.floor((z - Z0) / cs);
+      if (i < 0 || j < 0 || k < 0 || i >= N || j >= N || k >= N) return -1;
+      const key = (i * N + j) * N + k;
+      let id = cell.get(key); if (id === undefined) { id = cX.length; cell.set(key, id); cX.push(i); cY.push(j); cZ.push(k); }
+      return id;
+    };
+    for (const [geo, info] of geos) {
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      if (bb.min.x > ox + reach || bb.max.x < X0 || bb.min.y > oy + reach || bb.max.y < Y0 || bb.min.z > oz + reach || bb.max.z < Z0) continue;
+      const pos = geo.attributes.position.array, idx = geo.index ? geo.index.array : null, ab = geo.attributes.aBody ? geo.attributes.aBody.array : null;
+      const mats = info.meshes[0].material, list = Array.isArray(mats) ? mats : [mats], half = info.h;
+      const groupsG = geo.groups && geo.groups.length ? geo.groups : [{ start: 0, count: idx ? idx.length : pos.length / 3, materialIndex: 0 }];
+      for (const g of groupsG) {
+        const M = list[g.materialIndex] || list[0], C = classOf(M);
+        for (let t = g.start; t < g.start + g.count; t += 3) {
+          const body = idx || !ab ? 0 : ab[t];
+          const kind = body < 0.5 ? 0 : body >= first ? 1 : -1;
+          if (kind < 0) continue; // gone in an earlier blast
+          const a = (idx ? idx[t] : t) * 3, b = (idx ? idx[t + 1] : t + 1) * 3, c = (idx ? idx[t + 2] : t + 2) * 3;
+          if (half != null && Math.abs((pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3) < half) continue;
+          const L = Math.max(Math.hypot(pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]), Math.hypot(pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]), Math.hypot(pos[c] - pos[b], pos[c + 1] - pos[b + 1], pos[c + 2] - pos[b + 2]));
+          const m = Math.min(48, Math.ceil(L / cs)), ids = []; let edge = false, last = -2;
+          for (let u = 0; u <= m; u++) for (let v = 0; v <= m - u; v++) {
+            const s1 = u / m || 0, s2 = v / m || 0, s0 = 1 - s1 - s2;
+            const id = cellOf(pos[a] * s0 + pos[b] * s1 + pos[c] * s2, pos[a + 1] * s0 + pos[b + 1] * s1 + pos[c + 1] * s2, pos[a + 2] * s0 + pos[b + 2] * s1 + pos[c + 2] * s2);
+            if (id < 0) { edge = true; continue; }
+            if (id !== last && !ids.includes(id)) ids.push(id); last = id;
+            if (m === 0) break;
+          }
+          if (!ids.length) continue;
+          tris.push({ info, t, ids, kind, edge, C, look: M.userData.look });
+        }
+      }
+    }
+    const nc = cX.length;
+    if (!nc || !tris.some(tr => tr.kind === 1)) return [];
+    // cells that hold by themselves: on the ground, inside a standing part, on the edge of the box
+    const holds = new Uint8Array(nc);
+    for (let id = 0; id < nc; id++) {
+      const y0 = Y0 + cY[id] * cs;
+      if (y0 <= fl + cs * 0.5 || cX[id] === 0 || cZ[id] === 0 || cX[id] === N - 1 || cY[id] === N - 1 || cZ[id] === N - 1) holds[id] = 1;
+      else if (anchor && anchor(X0 + (cX[id] + 0.5) * cs, y0 + cs * 0.5, Z0 + (cZ[id] + 0.5) * cs, cs)) holds[id] = 1;
+    }
+    const NB = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (i * 9 + j * 3 + k > 0) NB.push([i, j, k]);
+    function pass(withBroken) {
+      const par = new Int32Array(nc).fill(-1), ok = new Uint8Array(nc);
+      const find = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+      const join = (a, b) => { a = find(a); b = find(b); if (a !== b) par[a] = b; };
+      for (const tr of tris) { if (tr.kind === 1 && !withBroken) continue; for (const id of tr.ids) if (par[id] < 0) par[id] = id; }
+      for (const tr of tris) {
+        if (tr.kind === 1 && !withBroken) continue;
+        for (let q = 1; q < tr.ids.length; q++) join(tr.ids[0], tr.ids[q]);
+      }
+      for (let id = 0; id < nc; id++) {
+        if (par[id] < 0) continue;
+        for (const [i, j, k] of NB) {
+          const x = cX[id] + i, y = cY[id] + j, z = cZ[id] + k;
+          if (x < 0 || y < 0 || z < 0 || x >= N || y >= N || z >= N) continue;
+          const o = cell.get((x * N + y) * N + z);
+          if (o !== undefined && par[o] >= 0) join(id, o);
+        }
+      }
+      for (let id = 0; id < nc; id++) if (par[id] >= 0 && holds[id]) ok[find(id)] = 1;
+      for (const tr of tris) if (tr.edge && (tr.kind === 0 || withBroken)) ok[find(tr.ids[0])] = 1;
+      return { stands: id => ok[find(id)] === 1, root: id => find(id) };
+    }
+    const pre = pass(true), post = pass(false), out = new Map();
+    for (const tr of tris) {
+      if (tr.kind !== 0 || !pre.stands(tr.ids[0]) || post.stands(tr.ids[0])) continue;
+      const r = post.root(tr.ids[0]);
+      let L = out.get(r); if (!L) out.set(r, L = []); L.push(tr);
+    }
+    return [...out.values()];
+  }
+
   // ---- a blast: cut what it reaches into chunks and give each its flight
   // e: {x, y, z, W (kg TNT), rf}; B: the fireball (fx3d), whose clock (tau) the wreck follows while it burns
   function blast(e, B) {
@@ -256,7 +352,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
     const G = { B, ox, oy, oz, rf, tf, W, f0: env.frame(), dc: 0, tape: [], bodies: [], settle: 0, last: -1, rub: reduce ? 60 : coarse ? 110 : 280 };
     // how much would break: the chunk size grows so the count stays affordable
     const budget = coarse ? 2200 : 6000;
-    let area = 0; const eA = [], eL = [], eC = [];
+    let area = 0, reachR = 0; const eA = [], eL = [], eC = [];
     const work = [];
     for (const [geo, info] of geos) {
       const mats = info.meshes[0].material, list = Array.isArray(mats) ? mats : [mats];
@@ -266,6 +362,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
       const dBox = Math.hypot(Math.max(bb.min.x - ox, 0, ox - bb.max.x), Math.max(bb.min.y - oy, 0, oy - bb.max.y), Math.max(bb.min.z - oz, 0, oz - bb.max.z));
       let maxR = 0; for (const g of groupsG) maxR = Math.max(maxR, classOf(list[g.materialIndex] || list[0]).Z * cW);
       if (dBox > maxR) continue;
+      reachR = Math.max(reachR, maxR);
       work.push({ geo, info, list, groupsG });
     }
     if (!work.length) return null;
@@ -350,6 +447,20 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
     }
     const tC = performance.now();
     if (!G.bodies.length) return null;
+    // what stood on the chunks that just broke comes down: one body per piece left hanging, no push of its own
+    const hang = hanging(G, ox, oy, oz, clamp(reachR * 1.4 + 1.5, 2, 30), fl);
+    for (const comp of hang) {
+      const bo = { id: bodies.length, C: comp[0].C, look: comp[0].look, fall: true, sx: 0, sy: 0, sz: 0, a: 0, x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+      bodies.push(bo); G.bodies.push(bo); bo.G = G;
+      for (const tr of comp) {
+        const geo = flatten(tr.info), pos = geo.attributes.position.array, ab = geo.attributes.aBody.array, i = tr.t * 3;
+        ab[tr.t] = ab[tr.t + 1] = ab[tr.t + 2] = bo.id; geo.attributes.aBody.needsUpdate = true;
+        const ar = triArea(pos, i) + 1e-9;
+        bo.sx += (pos[i] + pos[i + 3] + pos[i + 6]) / 3 * ar; bo.sy += (pos[i + 1] + pos[i + 4] + pos[i + 7]) / 3 * ar; bo.sz += (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3 * ar; bo.a += ar;
+        for (let v = 0; v < 3; v++) { const x = pos[i + v * 3], y = pos[i + v * 3 + 1], z = pos[i + v * 3 + 2]; if (x < bo.x0) bo.x0 = x; if (y < bo.y0) bo.y0 = y; if (z < bo.z0) bo.z0 = z; if (x > bo.x1) bo.x1 = x; if (y > bo.y1) bo.y1 = y; if (z > bo.z1) bo.z1 = z; }
+      }
+    }
+    G.falls = hang.length; G.msF = Math.round(performance.now() - tC);
     grow(bodies.length);
     // each chunk's flight
     for (const bo of G.bodies) {
@@ -373,6 +484,13 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
       bo.glow0 = bo.vap ? 1 : clamp(1 - d / (2.2 * rf), 0, 1) * (W > 0.5 ? 0.9 : 0.4);
       bo.char = clamp(1.25 - d / (2.6 * rf), 0, 0.9);
       bo.tvap = clamp(0.12 * tf, 1e-5, 0.6);
+      if (bo.fall) {
+        const dn = Math.hypot(Math.max(bo.x0 - ox, 0, ox - bo.x1), Math.max(bo.y0 - oy, 0, oy - bo.y1), Math.max(bo.z0 - oz, 0, oz - bo.z1));
+        bo.ta = arrive(dn) + 0.04; bo.vap = false; bo.glow0 = 0; bo.char = 0;
+        const f2 = plan(cx, cy, cz, (R() - 0.5) * 0.3, 0, (R() - 0.5) * 0.3, C.drag, fl, C.bounce * 0.6, Math.max(cy - bo.y0, 0.01), -9.8);
+        bo.segs = f2.segs; bo.rest = f2.rest; bo.v = [0, 0, 0];
+        bo.w = (0.3 + R() * 0.9) / Math.max(1, Math.sqrt(size)) * (R() < 0.5 ? -1 : 1);
+      }
       G.settle = Math.max(G.settle, bo.ta + (isFinite(bo.rest) ? bo.rest : 30) + (bo.vap ? bo.tvap : 0));
       writeIdent(bo.id, bo.side);
     }
@@ -490,7 +608,7 @@ export function makeWreck({ env, coarse, reduce, onBreak, shield }) {
     bodies = [null]; groups = []; data.fill(0); dirty = true; U.uNScorch.value = 0;
     upload();
   }
-  const stats = () => ({ ms: groups.map(G => G.ms), tris: groups.map(G => G.tris), groups: groups.length, bodies: bodies.length - 1, moving: groups.reduce((n, G) => n + G.bodies.filter(b => G.dc > b.ta).length, 0), geos: geos.size });
+  const stats = () => ({ falls: groups.map(G => G.falls || 0), fallen: groups.flatMap(G => G.bodies.filter(b => b.fall).map(b => ({ id: b.id, box: [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1].map(v => +v.toFixed(2)), ta: +b.ta.toFixed(3), rest: +b.rest.toFixed(2), moved: [data[b.id * 12], data[b.id * 12 + 1], data[b.id * 12 + 2]].map(v => +v.toFixed(2)) }))), msF: groups.map(G => G.msF || 0), ms: groups.map(G => G.ms), tris: groups.map(G => G.tris), groups: groups.length, bodies: bodies.length - 1, moving: groups.reduce((n, G) => n + G.bodies.filter(b => G.dc > b.ta).length, 0), geos: geos.size });
   // the broken chunk a ray meets first, where it is now (its scenery geometry moved by its transform): for the probe.
   // Bounding spheres first, then the triangles of the chunks they let through (per geometry, listed once per blast)
   const triIdx = new WeakMap(), pa = new V3(), pb = new V3(), pc = new V3(), pq = new THREE.Quaternion(), ph = new V3(), pcen = new V3();

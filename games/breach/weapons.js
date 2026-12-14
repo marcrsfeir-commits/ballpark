@@ -125,6 +125,7 @@ function fieldgun(g, M) {
   tube(g, -1.5, -1.5 + 1e-3, 0.03, M.iron);
   rod(g, [-1.5, -0.55, -0.42], [-1.5, -0.55, 0.42], 0.035, M.iron);
   box(g, -3.4, -1.3, -0.62, -0.3, 0.2, M.wood, 0, -0.22);
+  g.userData.mount = { x: -1.5, y: -1.13, w: 0.7, d: 1.3, mat: M.wood };
 }
 function bow(g, M, compound) {
   const rx = -0.12, tipX = -0.3, tipY = 0.72, nock = -0.72;
@@ -151,6 +152,7 @@ function crossbow(g, M, s = 1, wood = false) {
 function speargun(g, M) { tube(g, -0.9, 0, 0.013, M.wood); box(g, -0.78, -0.72, -0.15, -0.01, 0.03, M.blk, 0, -0.25); for (const z of [-1, 1]) rod(g, [-0.02, 0, z * 0.015], [-0.45, 0.01, z * 0.004], 0.005, M.rubber); }
 function autocannon(g, M, cal) {
   const r = cal / 1000 * 0.9, L = cal * 0.07, H = cal * 0.009;
+  g.userData.mount = { x: -L - H * 1.6, w: H * 1.6, d: H * 1.2, mat: M.od, foot: true };
   tube(g, -L, 0, r * 1.1, M.gun, 0, 0, r);
   tube(g, -cal * 0.006, 0, r * 1.7, M.gun, 0, 0, r * 1.7, 12);
   box(g, -L - H * 3.2, -L, -H * 0.6, H * 0.7, H * 1.1, M.od);
@@ -163,8 +165,9 @@ function tankgun(g, M, cal, o = {}) {
   if (o.brake) { box(g, -cal * 0.0045, 0, -r * 1.5, r * 1.5, r * 3.2, M.gun); box(g, -cal * 0.009, -cal * 0.0055, -r * 1.3, r * 1.3, r * 2.6, M.gun); }
   else if (!o.naval) tube(g, -L * 0.58, -L * 0.42, r * 1.7, mat, 0, 0, r * 1.7, 20);
   const m = cal / 120;
-  if (o.naval) box(g, -L - 4, -L + 0.5, -2.2, 2.2, 6, M.navy);
-  else { box(g, -L - 0.25 * m, -L + 0.3 * m, -0.42 * m, 0.42 * m, 0.9 * m, mat); box(g, -L - 1.8 * m, -L - 0.25 * m, -0.6 * m, 0.55 * m, 2.2 * m, mat); }
+  if (o.naval) { box(g, -L - 4, -L + 0.5, -2.2, 2.2, 6, M.navy); g.userData.mount = { x: -L - 1.75, w: 4.2, d: 5.6, mat: M.navy }; }
+  else {
+    g.userData.mount = { x: -L - 1.0 * m, w: 1.3 * m, d: 1.0 * m, mat, foot: true }; box(g, -L - 0.25 * m, -L + 0.3 * m, -0.42 * m, 0.42 * m, 0.9 * m, mat); box(g, -L - 1.8 * m, -L - 0.25 * m, -0.6 * m, 0.55 * m, 2.2 * m, mat); }
 }
 function shoulder(g, M, a) {
   const id = a.id;
@@ -186,18 +189,65 @@ function shoulder(g, M, a) {
   box(g, -0.4, -0.3, r, r + 0.05, 0.03, M.blk);
   if (id === 'cg84') tube(g, -0.78, -0.62, 0.016, M.blk, r + 0.05);
 }
+// a two-wheel ball machine (baseball, cricket and tennis practice): the ball is pinched between two tyres
+// spinning opposite ways and leaves at the front edge of the wheels; a chute feeds it from the hopper behind
+function ballmachine(g, M, tennis) {
+  const R = tennis ? 0.16 : 0.2, gap = tennis ? 0.034 : 0.037, cy = R + gap, top = 2 * R + gap, guard = tennis ? M.yellow : M.blk;
+  for (const sy of [-1, 1]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.075, 28), M.rubber); w.rotation.x = Math.PI / 2; w.position.set(-R, sy * cy, 0); g.add(w);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.35, R * 0.35, 0.09, 16), M.steel); hub.rotation.x = Math.PI / 2; hub.position.set(-R, sy * cy, 0); g.add(hub);
+    box(g, -R - 0.07, -R + 0.07, sy * cy - 0.07, sy * cy + 0.07, 0.16, M.gun, 0.13);
+    box(g, -2 * R - 0.03, 0.01, sy * (top + 0.015), sy * (top + 0.04), 0.13, guard);
+  }
+  box(g, -R - 0.03, -R + 0.03, -top, top, 0.05, M.gun, -0.08);
+  rod(g, [-2 * R, 0, 0], [-2 * R - 0.55, 0.36, 0], 0.045, M.pvc, 12);
+  const hop = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.1, 0.36, 20, 1, true), M.yellow); hop.material = M.yellow; hop.position.set(-2 * R - 0.66, 0.58, 0); g.add(hop);
+  g.userData.mount = { x: -R, y: -top, tri: true, mat: M.gun, legR: 0.02 };
+}
+// a hunting slingshot at full draw: a wooden fork, two flat latex bands and the leather pouch pulled back
+function slingshot(g, M) {
+  for (const sz of [-1, 1]) {
+    rod(g, [0, -0.06, 0], [0.01, 0.035, sz * 0.045], 0.009, M.wood);
+    rod(g, [0.01, 0.035, sz * 0.045], [-0.46, 0.0, sz * 0.012], 0.0035, M.tan, 6);
+  }
+  rod(g, [0, -0.06, 0], [-0.01, -0.2, 0], 0.013, M.wood);
+  box(g, -0.49, -0.45, -0.012, 0.012, 0.03, M.blk);
+  g.userData.mount = null;
+}
+// wire- and laser-guided launchers on tripods: TOW (long tube, big day/night sight on top, traversing unit
+// below) and Kornet (shorter tube, guidance unit beside it)
+function atgm(g, M, kornet) {
+  const L = kornet ? 1.2 : 1.75, r = kornet ? 0.08 : 0.115, drop = kornet ? 0.12 : 0.26;
+  tube(g, -L, 0, r, M.od, 0, 0, r, 20);
+  for (const x of [-L + 0.03, -0.03, -L * 0.45]) tube(g, x - 0.03, x + 0.03, r * 1.12, M.blk, 0, 0, r * 1.12, 20);
+  if (kornet) {
+    box(g, -0.8, -0.42, -0.07, 0.13, 0.17, M.od, -r - 0.1);
+    tube(g, -0.43, -0.4, 0.04, M.glass, 0.04, -r - 0.1);
+    box(g, -0.7, -0.5, 0.13, 0.17, 0.05, M.blk, -r - 0.1);
+  } else {
+    box(g, -1.15, -0.55, r + 0.02, r + 0.3, 0.26, M.od, -0.05);
+    tube(g, -0.57, -0.53, 0.07, M.glass, r + 0.16, -0.05);
+    box(g, -1.05, -0.6, -r - 0.22, -r, 0.26, M.od);
+    box(g, -1.0, -0.88, r + 0.3, r + 0.36, 0.08, M.blk, -0.05);
+  }
+  box(g, -L * 0.55 - 0.06, -L * 0.55 + 0.06, -r - drop, -r, 0.09, M.blk);
+  g.userData.mount = { x: -L * 0.55, y: -r - drop, tri: true, mat: M.od, legR: kornet ? 0.018 : 0.024 };
+}
 function railgun(g, M) {
+  g.userData.mount = { x: -6.75, w: 1.0, d: 0.9, mat: M.gun };
   for (const s of [-1, 1]) box(g, -6, 0, s * 0.06 - 0.025, s * 0.06 + 0.025, 0.08, M.copper);
   box(g, -6, -0.2, -0.16, 0.16, 0.24, M.gun, 0, 0);
   box(g, -7.5, -6, -0.6, 0.6, 1.2, M.gun);
 }
-function lgg(g, M) { tube(g, -9, 0, 0.03, M.steel); tube(g, -10, -9, 0.09, M.steel); tube(g, -16, -10, 0.16, M.steel); for (let i = 0; i < 6; i++) box(g, -15 + i * 2.6, -14.8 + i * 2.6, -0.9, -0.05, 0.12, M.blk); }
+function lgg(g, M) { g.userData.mount = { x: -8.2, y: -0.9, w: 22, d: 1.3, mat: M.gun }; tube(g, -9, 0, 0.03, M.steel); tube(g, -10, -9, 0.09, M.steel); tube(g, -16, -10, 0.16, M.steel); for (let i = 0; i < 6; i++) box(g, -15 + i * 2.6, -14.8 + i * 2.6, -0.9, -0.05, 0.12, M.blk); }
 
 // which weapon fires which round; returns null when the round comes from far away (bombs, shells, guided missiles)
 const REVOLVERS = new Set(['p357', 'p44', 'p500', 'p454']);
+// fixed rounds that are still fired from right here, straight at the target
+const FIXED_GUNS = new Set(['tow2a', 'kornet', 'lgg']);
 const CAL = { c20: 20, c25: 25, c30: 30, c40: 40, c23: 23, c30fs: 30, k88: 88, k105: 105, k125: 125, k120: 120, k120du: 120, k16: 406, k76: 76.2, k17: 76.2, k120heat: 120, k125heat: 125, k155: 155 };
 export function weaponOf(a) {
-  if (!a || a.fixed) return null;
+  if (!a || (a.fixed && !FIXED_GUNS.has(a.id))) return null;
   const id = a.id;
   switch (a.cat) {
     case 'Handguns': return REVOLVERS.has(id) ? { k: 'revolver', long: id === 'p500' || id === 'p454', cal: a.mm } : { k: 'pistol', cal: a.mm };
@@ -206,7 +256,9 @@ export function weaponOf(a) {
     case 'Shotguns': return { k: 'shotgun', cal: 18.5 };
     case 'Autocannon': return { k: 'autocannon', cal: CAL[id] || a.mm };
     case 'Tank & naval guns': return id === 'k16' ? { k: 'tankgun', cal: 406, o: { naval: true, L: 0.05 } } : { k: 'tankgun', cal: CAL[id] || a.mm, o: { brake: ['k88', 'k76', 'k17'].includes(id), L: id === 'k88' ? 0.056 : id === 'k17' ? 0.055 : 0.046 } };
-    case 'Rockets & missiles': return ['pf', 'law', 'rpg7', 'rpg7vr', 'at4', 'cg84'].includes(id) ? { k: 'shoulder', cal: 84, back: true } : null;
+    case 'Rockets & missiles':
+      if (id === 'tow2a' || id === 'kornet') return { k: 'atgm', kornet: id === 'kornet', cal: 60, back: true, backX: id === 'kornet' ? -1.45 : -2.0, rk: 0.08 };
+      return ['pf', 'law', 'rpg7', 'rpg7vr', 'at4', 'cg84'].includes(id) ? { k: 'shoulder', cal: 84, back: true } : null;
     case 'Thrown & bows':
       if (id === 'longbow' || id === 'compound') return { k: 'bow', compound: id === 'compound', quiet: true };
       if (id === 'crossbow' || id === 'arbalest') return { k: 'crossbow', s: id === 'arbalest' ? 1.25 : 1, wood: id === 'arbalest', quiet: true };
@@ -216,6 +268,8 @@ export function weaponOf(a) {
       if (id === 'musket') return { k: 'musket', cal: 17.5 };
       if (id === 'cannonball') return { k: 'fieldgun', cal: 112 };
       if (id === 'chicken') return { k: 'airtube', cal: 60, quiet: true, puff: true };
+      if (id === 'baseball' || id === 'cricket' || id === 'tennis') return { k: 'ballmachine', tennis: id === 'tennis', quiet: true };
+      if (id === 'slingshot') return { k: 'slingshot', quiet: true };
       return null;
     case 'Air & tools':
       if (id === 'bb' || id === 'pellet') return { k: 'airrifle', quiet: true };
@@ -252,6 +306,9 @@ function build(w) {
     case 'autocannon': autocannon(g, M, w.cal); break;
     case 'tankgun': tankgun(g, M, w.cal, w.o); break;
     case 'shoulder': shoulder(g, M, w.a); break;
+    case 'atgm': atgm(g, M, w.kornet); break;
+    case 'ballmachine': ballmachine(g, M, w.tennis); break;
+    case 'slingshot': slingshot(g, M); break;
     case 'railgun': railgun(g, M); break;
     case 'lgg': lgg(g, M); break;
   }
@@ -283,12 +340,35 @@ export function makeArmory(o) {
     const s = new THREE.Sprite(m); s.visible = false; s.renderOrder = 7; root.add(s); return s;
   }
   const fMuzzle = flashSprite(false), fBack = flashSprite(false), fPlasma = flashSprite(true);
+  // a heavy gun stands on something: a column from its cradle down to the ground, and a base plate
+  const stand = new THREE.Group(); stand.name = 'weapon-stand'; stand.visible = false; o.scene.add(stand);
+  const standCol = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)), standFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.56, 1, 24));
+  const legs = [0, 1, 2].map(() => new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8)));
+  const head = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  const ray = new THREE.Raycaster();
+  // where the rest touches the gun: straight up under the middle of it, the first surface met
+  function restPoint() {
+    const lb = cur.userData.lb, xc = (lb.min.x + lb.max.x) / 2;
+    const from = root.localToWorld(new V3(xc, lb.min.y - 0.3, 0)), up = new V3(0, 1, 0).applyQuaternion(root.quaternion);
+    ray.set(from, up); ray.far = lb.max.y - lb.min.y + 0.6;
+    const hit = ray.intersectObject(cur, true)[0];
+    return hit ? hit.point.clone() : root.localToWorld(new V3(xc, lb.min.y, 0));
+  }
+  for (const m of [standCol, standFoot, head, ...legs]) { m.castShadow = true; m.receiveShadow = true; stand.add(m); }
   function dispose() { if (cur) { holder.remove(cur); cur.traverse(c => { if (c.isMesh) c.geometry.dispose(); }); cur = null; } }
   function set(ammo) {
     const id = ammo ? ammo.id : '';
     if (id === curId) return;
     curId = id; dispose(); curW = weaponOf(ammo);
-    if (curW) { curW.a = ammo; cur = build(curW); holder.add(cur); }
+    if (curW) {
+      curW.a = ammo; cur = build(curW); holder.add(cur);
+      // nothing to stand on of its own: it goes on a shooting rest, under the middle of the gun
+      if (!cur.userData.mount) {
+        const lb = new THREE.Box3(), t = new THREE.Box3();
+        for (const c of cur.children) if (c.isMesh) { c.geometry.computeBoundingBox(); c.updateMatrix(); lb.union(t.copy(c.geometry.boundingBox).applyMatrix4(c.matrix)); }
+        cur.userData.lb = lb; cur.userData.rest = true;
+      }
+    }
   }
   // a: the aim line (sx, sy: where it starts, dx, dy: its direction, z: the slice), or null to hide
   function place(a, ammo) {
@@ -298,22 +378,59 @@ export function makeArmory(o) {
     if (!a) return;
     root.position.set(a.sx, a.sy, a.z);
     root.rotation.set(0, 0, Math.atan2(a.dy, a.dx));
+    placeStand();
+  }
+  function placeStand() {
+    stand.visible = false;
+    let mt = cur && cur.userData.mount;
+    if (!mt && cur && cur.userData.rest) { const lb = cur.userData.lb; mt = { rest: true, tri: true, mat: mats().blk, legR: Math.min(0.016, Math.max(0.009, (lb.max.x - lb.min.x) * 0.012)) }; }
+    head.visible = false;
+    if (!mt || !root.visible || !o.groundY) return;
+    root.updateMatrixWorld(true);
+    const p = mt.rest ? restPoint() : root.localToWorld(new V3(mt.x, mt.y || 0, 0)), gY = o.groundY(), h = p.y - gY;
+    if (!(h > 0.05)) return;
+    standCol.material = standFoot.material = mt.mat;
+    standCol.visible = !mt.tri;
+    legs.forEach((m, i) => {
+      m.visible = !!mt.tri; if (!mt.tri) return;
+      // one leg back under the tube, two forward and out
+      const ang = Math.PI + i * Math.PI * 2 / 3, spread = Math.min(0.9, h * 0.55);
+      const foot = new V3(p.x + Math.cos(ang) * spread, gY, p.z + Math.sin(ang) * spread), d = foot.clone().sub(p), L = d.length();
+      m.material = mt.mat; m.scale.set(mt.legR || 0.03, L, mt.legR || 0.03);
+      m.position.copy(p).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), d.normalize());
+    });
+    if (!mt.tri) { standCol.scale.set(mt.w * 0.7, h, mt.d * 0.7); standCol.position.set(p.x, gY + h / 2, p.z); }
+    standFoot.visible = !!mt.foot;
+    if (mt.rest) { head.visible = true; head.material = mt.mat; head.scale.set(0.06, 0.05, 0.06); head.position.set(p.x, p.y - 0.025, p.z); }
+    const fh = Math.min(0.12, h * 0.2), fr = Math.max(mt.w || 0.3, mt.d || 0.3) * 0.75;
+    standFoot.scale.set(fr * 2, fh, fr * 2); standFoot.position.set(p.x, gY + fh / 2, p.z);
+    stand.visible = true;
+  }
+  // the world box of the gun and its stand (null when none shows)
+  function bounds() {
+    if (!cur || !root.visible) return null;
+    root.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(cur), t = new THREE.Box3();
+    // only what shows: a hidden part of the stand keeps whatever scale it had last
+    if (stand.visible) for (const m of stand.children) if (m.visible) b.union(t.setFromObject(m));
+    return b.isEmpty() || !Number.isFinite(b.min.x + b.max.x) ? null : b;
   }
   function fire() {
     if (!cur || hidden || !curW) return;
     const w = curW, cal = w.cal || 10;
-    recoil = o.reduceM ? 0 : Math.min(1.1, Math.max(0.006, cal * 0.0035));
+    recoil = o.reduceM ? 0 : Math.min(1.1, Math.max(0.006, cal * 0.0035)) * (w.rk != null ? w.rk : 1);
     if (w.quiet && !w.puff) { flashT = 1; return; }
     flashT = 0;
     const size = Math.min(7, Math.max(0.09, cal * 0.016));
     const F = w.plasma ? fPlasma : fMuzzle;
     F.visible = !w.puff; F.position.set(size * 0.35, 0, 0); F.scale.setScalar(size); F.userData.size = size;
-    if (w.back) { const L = 1.1; fBack.visible = true; fBack.position.set(-L - 0.3, 0, 0); fBack.scale.setScalar(1.4); fBack.userData.size = 1.4; }
+    const bX = w.backX != null ? w.backX : -1.4;
+    if (w.back) { fBack.visible = true; fBack.position.set(bX, 0, 0); fBack.scale.setScalar(1.4); fBack.userData.size = 1.4; }
     // smoke where the gas comes out (behind a recoilless launcher too)
     if (o.puff) {
       const p = root.localToWorld(new V3(size * 0.3, 0, 0));
       o.puff(p.x, p.y, p.z, w.puff ? '#e8e2d6' : '#8a8580', Math.max(0.15, size * 0.9), { max: Math.min(3, 0.6 + cal * 0.012), op: 0.35 });
-      if (w.back) { const b = root.localToWorld(new V3(-1.4, 0, 0)); o.puff(b.x, b.y, b.z, '#a49d92', 1.2, { max: 2.5, op: 0.4 }); }
+      if (w.back) { const b = root.localToWorld(new V3(bX - 0.1, 0, 0)); o.puff(b.x, b.y, b.z, '#a49d92', 1.2, { max: 2.5, op: 0.4 }); }
     }
   }
   // dt: real seconds; returns true while something is still moving
@@ -326,5 +443,5 @@ export function makeArmory(o) {
     }
     return busy;
   }
-  return { set, place, fire, step, current: () => curW && curW.k, root };
+  return { set, place, fire, step, bounds, current: () => curW && curW.k, root };
 }

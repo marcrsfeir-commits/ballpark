@@ -8,7 +8,7 @@ import { makeFx } from './fx3d.js';
 import { makeWreck } from './wreck.js';
 import { makeLaser, laserPatch, LASER_U, LASER_GLSL } from './laser.js';
 import { makeArmory } from './weapons.js';
-import { DIORAMAS, dioReady, applyLook, batcher, mergeGeos, worldUV, T as DT } from './diorama.js';
+import { DIORAMAS, dioReady, applyLook, batcher, mergeGeos, worldUV, bx as dioBox, T as DT } from './diorama.js';
 
 const Phys = self.BreachPhys;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -805,6 +805,8 @@ export function createView(canvas) {
   // the orbit limits brought in to millimetres while it is on
   let bcamOn = false, bcamL = 0.01, motes = null, prevG = null, prevArt = null;
   let xmats = [], xcaps = [], dressView = null, dressOn = true, dressed = false, groundY = null, groundCol = null;
+  // the diorama's plinth (set by kit.plinth) and the strip of it laid on under a gun longer than the scene
+  let plinth = null, padM = null;
   // where loose things come to rest: the diorama's ground when it has one (not in the cutaway: its front half is gone)
   const gy = () => groundY != null && !cutOn ? groundY : floorY;
   const IDENT = new THREE.Matrix4();
@@ -1005,6 +1007,8 @@ export function createView(canvas) {
       batcher,
       view(v) { dressView = v; },
       ground(y, col) { groundY = y; groundCol = new THREE.Color(col || '#6b7f4a'); },
+      // the block the scene stands on: x0..x1, z0..z1, y0 (bottom) .. y1 (top), top and side looks
+      plinth(o) { plinth = Object.assign({}, o, { mats: [o.side, o.side, o.top, o.side, o.side, o.side].map(L => plain(L)) }); },
     };
     return kit;
   }
@@ -1070,7 +1074,7 @@ export function createView(canvas) {
     old.dispose();
   }
   function setTarget(t) {
-    T = t; cutApplied = null; LZ.reset();
+    T = t; cutApplied = null; LZ.reset(); plinth = null; dropPad();
     clearGroup(tgroup); clearGroup(dgroup); clearGroup(xgroup); xmats = []; xcaps = []; dressView = null; dressed = false; groundY = null; groundCol = null; setMotes(null); preview(null); dcapWin = null; dcap.visible = false; lastVis = null; clearPaths(); clearFx(); clearProj(); clearRubble();
     tubes.clear(); petalMeshes.clear(); meshes = []; rigs = new Map(); people = new Map(); if (tagBox) tagBox.textContent = ''; heatBorn.clear(); solid = null; GROW = new Map(); growing.clear(); lastProg = null;
     const w = t.world, V = w.view, vw = V[2] - V[0], vh = V[3] - V[1];
@@ -1539,6 +1543,7 @@ export function createView(canvas) {
   function setAim(a) {
     aimLine.visible = aimRing.visible = !!a;
     ARM.place(a && !a.noLine ? a : null, a ? a.ammo : undefined);
+    armPad();
     if (!a) return;
     if (a.noLine) aimLine.visible = aimRing.visible = false;
     const pts = [new V3(a.sx, a.sy, a.z), new V3(a.ex, a.ey, a.z)];
@@ -1700,7 +1705,18 @@ export function createView(canvas) {
   env.reach = { init: B => reachInit(B), now: B => reachNow(B), at: (B, x, y, z) => reachAt(B, x, y, z) };
   const FX = makeFx({ scene, fgroup, camera, flash, env });
   // the weapon at the start of the aim line
-  const ARM = makeArmory({ scene, reduceM, puff: (...a) => FX.puff(...a) });
+  const ARM = makeArmory({ scene, reduceM, puff: (...a) => FX.puff(...a), groundY: () => gy() });
+  // a gun longer than the scene would hang off the end of its plinth: lay the plinth on under it, same lawn and soil
+  function dropPad() { if (padM) { scene.remove(padM); padM.geometry.dispose(); padM = null; } }
+  function armPad() {
+    dropPad();
+    const b = ARM.bounds();
+    if (!plinth || !b || b.min.x >= plinth.x0 - 0.02 || b.max.x < plinth.x0 - 60) return;
+    const z0 = Math.max(plinth.z0, b.min.z - 1.2), z1 = Math.min(plinth.z1, b.max.z + 1.2);
+    if (z1 <= z0) return;
+    padM = new THREE.Mesh(dioBox(b.min.x - 1.0, plinth.y0, z0, plinth.x0 + 0.002, plinth.y1, z1), plinth.mats);
+    padM.receiveShadow = true; padM.castShadow = true; padM.name = 'weapon-pad'; scene.add(padM);
+  }
   // the scenery a blast can break and throw (wreck.js): what the dress put round the slice, not the slice's own parts
   // (the physics breaks those) nor what rides a part's rig (the physics throws those)
   // a chunk let go: a few solid lumps of what it was made of go with it, and some dust (returns how many lumps)
@@ -1729,7 +1745,9 @@ export function createView(canvas) {
     for (let i = a; i <= b; i++) if (s[i]) return true;
     return false;
   }
-  const WR = makeWreck({ env, coarse, reduce: reduceM, onBreak: wreckRubble, shield: wreckShield });
+  // a standing part of the target holds up the scenery that leans on it (the slice runs on round the building)
+  const wreckAnchor = (x, y, z, r) => Math.abs(z) <= depth / 2 + r && solidAt(x, y, 0);
+  const WR = makeWreck({ env, coarse, reduce: reduceM, onBreak: wreckRubble, shield: wreckShield, anchor: wreckAnchor });
   WR.patchScorch(floorMat);
   function breakables() {
     const caps = new Set(xcaps.map(c => c.mesh)), out = [];
@@ -1798,6 +1816,34 @@ export function createView(canvas) {
     if (fxLive && !replaying && dressed) { try { WR.blast(e, B); } catch (err) { console.warn('wreck failed', err); } }
     if (fxLive && B && B.rf > S * 0.45 && !userTook && !reduceM) wideCam(B);
     return B;
+  }
+  // a bomb, shell or warhead going off: its case tears apart. The body splits into hot strips thrown out sideways at the
+  // Gurney speed (how hard the charge can push a case of that mass), the nose carries on along the line and the tail
+  // with its fins is kicked back. o: { x, y, z (the nose), ang, D, L (m), caseKg, fillKg, col (paint) }
+  function casingBurst(o) {
+    if (!fxLive || replaying) return 0;
+    const sm = smOf(), g = env.vac ? 0 : 9.8 * sm * sm, drag = env.vac ? 0 : 0.35 * sm;
+    const ax = Math.cos(o.ang), ay = Math.sin(o.ang), D = Math.max(o.D, 0.008), L = Math.max(o.L, D * 1.5);
+    const ratio = o.fillKg / Math.max(o.caseKg, 1e-3), vG = clamp(2700 * Math.sqrt(ratio / (1 + 0.5 * ratio)), 250, 3200);
+    const n = reduceM ? 16 : coarse ? 40 : 80, paint = new THREE.Color(o.col || '#4b5233'), steel = new THREE.Color('#5d6064');
+    const piece = clamp(Math.cbrt(o.caseKg / 7850 / n) * 1.3, 0.004, D * 0.5);
+    const at = (f) => [o.x - ax * L * f, o.y - ay * L * f, o.z];
+    for (let i = 0; i < n; i++) {
+      const f = 0.12 + R() * 0.7, [x, y, z] = at(f), ph = R() * Math.PI * 2;
+      // out from the axis: in the plane of the shot (-ay, ax, 0) and across it (0, 0, 1)
+      const rx = -ay * Math.cos(ph), ry = ax * Math.cos(ph), rz = Math.sin(ph), v = vG * (0.6 + R() * 0.55), va = vG * 0.12 * (R() - 0.4);
+      const s = piece * (0.5 + R() * 1.1), strip = R() < 0.6;
+      FX.chunk({ x: x + rx * D * 0.5, y: y + ry * D * 0.5, z: z + rz * D * 0.5, vx: (rx * v + ax * va) * sm, vy: (ry * v + ay * va) * sm, vz: (rz * v) * sm,
+        s, sx: strip ? s * 2.2 : null, sy: strip ? s * 0.35 : null, sz: strip ? s * 0.9 : null, flat: strip,
+        color: (R() < 0.3 ? paint : steel).clone().offsetHSL(0, 0, (R() - 0.5) * 0.1), g, drag, glow: 0.55 + R() * 0.4, spin: (R() - 0.5) * 40 });
+    }
+    // the nose goes on, the tail and fins go back; big, slower pieces
+    const big = (f, dir, k, col, flat) => { const [x, y, z] = at(f); const sp = vG * k * (0.8 + R() * 0.4);
+      FX.chunk({ x, y, z, vx: (ax * dir * sp + (R() - 0.5) * vG * 0.08) * sm, vy: (ay * dir * sp + (R() - 0.5) * vG * 0.08) * sm, vz: (R() - 0.5) * vG * 0.08 * sm,
+        s: D * 0.55, sx: flat ? D * 1.1 : D * 0.6, sy: flat ? D * 0.08 : D * 0.5, sz: flat ? D * 0.9 : D * 0.6, flat, color: col, g, drag: drag * 0.6, glow: 0.4, spin: (R() - 0.5) * 14 }); };
+    big(0.02, 1, 0.22, steel, false);
+    if (!reduceM) { big(0.95, -1, 0.1, paint, false); big(1.0, -1, 0.14, paint, true); big(1.0, -1, 0.14, paint, true); }
+    return n;
   }
   function ejecta(x, y, z, dx, dy, v, En, col) { if (fxLive && !replaying) FX.ejecta(x, y, z, dx, dy, v, En, col); }
 
@@ -2398,7 +2444,21 @@ export function createView(canvas) {
     const V = T.world.view, a = aim || { x: center.x, y: center.y, z: 0 };
     const bench = T.src === 'bench';
     switch (name) {
-      case 'front': return { pos: new V3(V[0] - 0.12 * S, a.y + 0.06 * S, a.z + 0.1 * S), tgt: new V3(a.x + 0.15 * S, a.y, a.z) };
+      case 'front': {
+        // over the shoulder of the weapon when one shows: behind its back end, up and to the side, so the gun and what
+        // it is aimed at are both in frame (the old spot sat inside anything longer than a rifle)
+        const wb = ARM.bounds();
+        if (wb) {
+          // look at a point down the line a little past the muzzle (never past the aim point), from behind the back end
+          const r = ARM.root.position, th = ARM.root.rotation.z, dx = Math.cos(th), dy = Math.sin(th);
+          const len = Math.max(0.3, Math.hypot(wb.max.x - wb.min.x, wb.max.y - wb.min.y) * 0.9);
+          const ahead = Math.min(1.2 * len + 0.6, Math.max(0.5, (a.x - r.x) * dx + (a.y - r.y) * dy)), back = len + 0.35 * len + 0.25;
+          // high enough to see over a tall breech or turret
+          const up = Math.max(0.1 * len + 0.06, wb.max.y - r.y + 0.15 * len + 0.04);
+          return { pos: new V3(r.x - dx * back, r.y - dy * back + up, r.z + 0.3 * len + 0.1), tgt: new V3(r.x + dx * ahead, r.y + dy * ahead, r.z) };
+        }
+        return { pos: new V3(V[0] - 0.12 * S, a.y + 0.06 * S, a.z + 0.1 * S), tgt: new V3(a.x + 0.15 * S, a.y, a.z) };
+      }
       case 'back': return { pos: new V3(V[2] + 0.45 * S, a.y + 0.14 * S, a.z + 0.5 * S), tgt: new V3(a.x + 0.1 * S, a.y, a.z) };
       case 'top': return { pos: new V3(center.x - 0.05 * S, V[3] + 0.95 * S, a.z + 0.12 * S), tgt: center.clone().setZ(a.z) };
       case 'side': return { pos: new V3(center.x - 0.06 * S, center.y + 0.12 * S, 1.15 * S), tgt: center.clone() };
@@ -2771,7 +2831,7 @@ export function createView(canvas) {
 
   return {
     renderer, camera, controls, scene, setTarget, setCut, drawCap, updateDamage, damageReset, setAim, beginProj, proj, endProj,
-    setPaths, pathTo, pathOff, clearPaths, setFrags, burst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, probe, resize, frame,
+    setPaths, pathTo, pathOff, clearPaths, setFrags, burst, casingBurst, spark, puff, boom, shake, clearFx, view, follow, resetFollow, pick, probe, resize, frame,
     camInfo: () => ({ pos: camera.position.toArray().map(v => +v.toFixed(2)), tgt: controls.target.toArray().map(v => +v.toFixed(2)), wide: wide ? +wide.dist.toFixed(1) : 0, S: +S.toFixed(2), fog: scene.fog ? [+scene.fog.near.toFixed(1), +scene.fog.far.toFixed(1)] : null, live: fxLive, took: userTook }),
     laserStep, laserClear: () => LZ.clear(), laserSpots: () => LZ.spots(),
     weaponFire: () => ARM.fire(), weapon: () => ARM.current(),

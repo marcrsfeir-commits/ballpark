@@ -358,6 +358,7 @@ DIORAMAS['gold-vault'] = (k) => {
   const PX0 = -9, PX1 = 12.5, PZ0 = -13, PZ1 = 6.5, PY0 = k.floorY;
   k.hide(ground); k.hide(found);
   k.ext(ground, bx(PX0, PY0, PZ0, PX1, 0, PZ1), [look('strata'), look('strata'), look('grass'), look('strata'), look('strata'), look('strata')], { cap: box(PX0, PY0, PX1, 0), capLook: look('strata') });
+  if (k.plinth) k.plinth({ x0: PX0, x1: PX1, z0: PZ0, z1: PZ1, y0: PY0, y1: 0, top: look('grass'), side: look('strata') });
   // the foundation slab under the building, only seen in the cut
   k.cap(box(6.4, -0.4, XE, 0), look('concrete'), ZB, ZF, 2);
 
