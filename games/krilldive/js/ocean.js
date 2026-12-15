@@ -61,6 +61,10 @@ export class Ocean {
     this.mascot = { x: 0, y: 0, tx: 0, ty: 0, skin: 'krill', face: 1, frame: 0, hide: false };
     this.bubbles = [];
     this.motion = true;
+    // Page text the background labels should stay out of (they fade while overlapped).
+    this.avoidSel = '';
+    this._avoid = []; this._avoidAt = -1;
+    this._mkFade = new Float32Array(MARKERS.length).fill(1);
     this.resize();
     this.mascot.x = this.W * 0.82; this.mascot.y = this.H * 0.5;
     this._populate();
@@ -129,6 +133,7 @@ export class Ocean {
     for (const p of this.snow) { p.y += p.v * dt; }
     this.bubbles = this.bubbles.filter(b => (b.age += dt) < b.life);
     for (const b of this.bubbles) { b.m -= dt * (14 + b.r * 6); b.x += Math.sin(this.t * 4 + b.ph) * 0.3; }
+    this._fadeMarkers(dt);
     // mascot easing
     const ms = this.mascot, mk = this.motion ? 1 - Math.exp(-dt * 2.2) : 1;
     const ox = ms.x;
@@ -233,14 +238,53 @@ export class Ocean {
     this._mascot(g);
   }
 
+  // Screen rects of visible page text (cards, HUD, buttons), re-read a few times a second.
+  _avoidRects() {
+    if (!this.avoidSel) return this._avoid;
+    if (this._avoidAt >= 0 && this.t - this._avoidAt < 0.12) return this._avoid;
+    this._avoidAt = this.t;
+    const out = [];
+    for (const el of document.querySelectorAll(this.avoidSel)) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < this.H) out.push(r);
+    }
+    return (this._avoid = out);
+  }
+
+  _markerBox(i) {
+    const [m, side, text] = MARKERS[i];
+    const g = this.g;
+    g.font = '11px "Cascadia Mono", Consolas, "Courier New", monospace';
+    const w = g.measureText(text).width, yy = this.y(m);
+    const x0 = side === 'L' ? 40 : this.W - 72 - w;
+    return { l: x0 - 6, r: x0 + w + 6, t: yy - 10, b: yy + 10 };
+  }
+
+  _fadeMarkers(dt) {
+    const rects = this._avoidRects(), fade = this._mkFade;
+    const k = this.motion ? 1 - Math.exp(-dt * 9) : 1;
+    const top = this.depthAt(-20), bot = this.depthAt(this.H + 20);
+    for (let i = 0; i < MARKERS.length; i++) {
+      const m = MARKERS[i][0];
+      let goal = 1;
+      if (rects.length && m >= top && m <= bot) {
+        const bx = this._markerBox(i);
+        for (const r of rects) if (bx.l < r.right && bx.r > r.left && bx.t < r.bottom && bx.b > r.top) { goal = 0.08; break; }
+      }
+      fade[i] += (goal - fade[i]) * k;
+    }
+  }
+
   _markers(g, top, bot) {
     g.font = '11px "Cascadia Mono", Consolas, "Courier New", monospace';
     g.textBaseline = 'middle';
-    for (const [m, side, text] of MARKERS) {
+    for (let i = 0; i < MARKERS.length; i++) {
+      const [m, side, text] = MARKERS[i];
       if (m < top - 20 || m > bot + 20) continue;
       const yy = Math.round(this.y(m));
       const zone = text === text.toUpperCase() && /[A-Z]/.test(text);
-      const k = this.tiers ? 0.45 : 1;
+      const k = (this.tiers ? 0.45 : 1) * this._mkFade[i];
+      if (k < 0.02) continue;
       g.fillStyle = zone ? `rgba(170,205,235,${0.62 * k})` : `rgba(140,175,205,${0.42 * k})`;
       if (side === 'L') { g.textAlign = 'left'; g.fillText(text, 40, yy); }
       else { g.textAlign = 'right'; g.fillText(text, this.W - 72, yy); }
@@ -403,12 +447,13 @@ export class Ocean {
     g.fillRect(x, surfY, 1, this.H - surfY);
     g.font = '9px "Cascadia Mono", Consolas, monospace'; g.textAlign = 'right'; g.textBaseline = 'middle';
     const start = Math.max(0, Math.floor(top / 20) * 20);
+    const youY = this.showYou ? this.y(this.playerDepth) : -1e9;
     for (let m = start; m <= bot; m += 20) {
       const yy = Math.round(this.y(m));
       const major = m % 100 === 0;
       g.fillStyle = major ? 'rgba(170,205,235,0.6)' : 'rgba(150,185,215,0.3)';
       g.fillRect(x - (major ? 8 : 4), yy, major ? 8 : 4, 1);
-      if (major && m % (bot - top > 1400 ? 500 : 100) === 0) g.fillText(m === 0 ? '0m' : `-${m.toLocaleString()}m`, x - 11, yy);
+      if (major && m % (bot - top > 1400 ? 500 : 100) === 0 && Math.abs(yy - youY) > 11) g.fillText(m === 0 ? '0m' : `-${m.toLocaleString()}m`, x - 11, yy);
     }
     if (this.showYou) {
       const yy = Math.round(this.y(this.playerDepth));

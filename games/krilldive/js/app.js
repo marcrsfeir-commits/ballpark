@@ -21,6 +21,9 @@ store.load();
 const settings = store.settings;
 const ocean = new Ocean($('#ocean'));
 ocean.motion = settings.motion;
+// background depth notes fade out wherever they would sit behind page text
+ocean.avoidSel = '#hud, #promptCard, #countdown, #answerBar, #stone, #resultCard > *, #nextBtn, #home .hero > *, #home .below > *';
+window.__kdOcean = ocean; // read-only test hook
 ocean.mascot.skin = S.MASCOTS[settings.skin] ? settings.skin : 'krill';
 ocean.showRuler = true;
 A.setSfx(settings.sound);
