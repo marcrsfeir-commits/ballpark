@@ -262,3 +262,12 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - Napkin: the first 89 questions (original set) haven't had the same pass; a few are moving targets (emails/day, YouTube hours) that could say "as of 2024".
 - Napkin: 4 Wikipedia questions (160/161/162/194) is a lot of one topic for a 212-question bank.
+
+## 2026-12-15 (Tue) — KRILLDIVE: depth notes stop showing through the page text
+- Picks up the 12-12 idea. The ocean canvas draws depth notes ("THE MIDNIGHT ZONE · no sunlight at all", "siphonophores drift by...") at fixed depths, so on phones they ran straight through the result card quip, the prompt card and the home buttons. Now `Ocean.avoidSel` (set in app.js: HUD, prompt card, countdown, answer bar, stone, result card lines, next button, home hero/buttons) is read ~8x a second; any note whose box touches one of those rects eases to 8% alpha and comes back when the text moves away. Also the ruler's "-1,000m" number no longer prints on top of the pink "YOU" marker.
+- Source edited in D:\Claude Work\krilldive (hub copy matched source first), synced. Read-only test hook `window.__kdOcean`. UPDATED note: "Depth notes no longer show through the answer text".
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/kd-fade.mjs): home + a full 7-prompt Harry Potter run, probe at every prompt and result. Phone 375×812: 23 note-over-text overlaps that would have shown, 0 still visible (all at 0.08). Desktop 1280×860: 1 overlap, faded; the rest untouched. 0 console errors, no horizontal scroll both widths; hub shows the note at both widths (hub-note.mjs). Screenshots looked right.
+- Version: 07b81ef.
+
+### Ideas
+- KRILLDIVE: on phones the krill mascot can sit on the ruler's depth numbers, and the "YOU" tag can touch the end of a long quip line; give the mascot/YOU the same avoid treatment.
