@@ -8,6 +8,7 @@ const grid = $('#grid');
 const strip = $('#strip');
 let mode = 'classic', score = 0, running = false, rand = Math.random, oddIndex = 0;
 let clockLeft = 60, clockTimer = null, lastT = 0;
+let cur = null, finest = null; // this round's colours; the smallest shade gap found this run
 const best = store.get('best', { classic: 0, rush: 0, daily: 0, shades: 0 });
 const dailyStreak = store.get('dailyStreak', { lastDay: null, streak: 0 });
 
@@ -33,6 +34,17 @@ function beep(freq, dur = 0.09, type = 'sine', vol = 0.12, delay = 0) {
     o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
   } catch { /* no audio */ }
 }
+
+const ICON_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
+const ICON_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
+function showMute() {
+  const b = $('#mute');
+  b.innerHTML = muted ? ICON_OFF : ICON_ON;
+  b.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+}
+function toggleMute() { muted = !muted; store.set('muted', muted); showMute(); toast(muted ? 'Sound off' : 'Sound on'); }
+$('#mute').addEventListener('click', toggleMute);
+showMute();
 
 // colour is painted as pixels, not written into the page, so inspect element can't reveal any answer
 function paint(colour) {
@@ -62,6 +74,7 @@ function newRound() {
   const d = delta() * (rand() < 0.5 ? -1 : 1);
   const l2 = Math.min(92, Math.max(8, l + d));
   oddIndex = Math.floor(rand() * count);
+  cur = { a: `hsl(${h} ${s}% ${l}%)`, b: `hsl(${h} ${s}% ${l2}%)`, gap: Math.abs(l2 - l) };
   tint(h, s);
   const frag = document.createDocumentFragment();
   for (let i = 0; i < count; i++) {
@@ -98,6 +111,7 @@ function newStrip() {
   const l0 = 20 + Math.random() * (80 - lSpan - 20);
   const up = Math.random() < 0.5;
   const colour = r => { const t = r / (n - 1); return `hsl(${((h + hSpan * t) % 360 + 360) % 360} ${s}% ${l0 + lSpan * (up ? t : 1 - t)}%)`; };
+  cur = { a: colour(0), b: colour(1), gap: lSpan / (n - 1) };
   tint(h, s);
   sel = -1;
   tiles = shuffledMiddle(n).map(rank => {
@@ -151,7 +165,7 @@ function afterMove() {
   if (!tiles.every((t, i) => t.rank === i)) return;
   locked = true;
   score++;
-  $('#score').textContent = score;
+  spotted();
   const bonus = stripBonus(tiles.length);
   clockLeft += bonus;
   $('#msg').textContent = `Smooth! +${bonus}s`;
@@ -223,7 +237,7 @@ function start(m) {
   if (!['classic', 'rush', 'daily', 'shades'].includes(m)) m = 'classic';
   mode = m;
   document.querySelectorAll('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-  score = 0; running = true; locked = false; drag = null; sel = -1;
+  score = 0; running = true; locked = false; drag = null; sel = -1; finest = null;
   clearTimeout(solveTimer);
   $('#score').textContent = '0';
   $('#best').textContent = best[m] || 0;
@@ -271,7 +285,8 @@ grid.addEventListener('click', e => {
   const i = Number(b.dataset.i);
   if (i === oddIndex) {
     score++;
-    $('#score').textContent = score;
+    spotted();
+    ring(b);
     beep(420 + Math.min(score, 40) * 18, 0.08, 'triangle');
     newRound();
   } else if (mode === 'rush') {
@@ -283,6 +298,36 @@ grid.addEventListener('click', e => {
     end(i);
   }
 });
+
+// a correct find: bump the score and remember the finest gap seen
+function spotted() {
+  const el = $('#score');
+  el.textContent = score;
+  el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+  if (cur && (!finest || cur.gap < finest.gap)) finest = { ...cur };
+}
+// a ring that grows and fades where the right block was, so a find feels like a hit even though the grid refreshes at once
+function ring(btn) {
+  const card = $('.board-card'), r = btn.getBoundingClientRect(), c = card.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'ring';
+  Object.assign(el.style, { left: r.left - c.left + 'px', top: r.top - c.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  card.append(el);
+  setTimeout(() => el.remove(), 420);
+}
+const RANKS = [[12, 'Warming up'], [7, 'Good eye'], [4, 'Sharp eye'], [2.5, 'Hawk eye'], [0, 'Pixel perfect']];
+const rankOf = gap => RANKS.find(([min]) => gap >= min)[1];
+const gapText = g => (g < 10 ? g.toFixed(1) : Math.round(g)) + '%';
+function showEye() {
+  const box = $('#eye');
+  box.hidden = !finest;
+  if (!finest) return;
+  for (const [id, col] of [['#eyeA', finest.a], ['#eyeB', finest.b]]) {
+    const g = $(id).getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 4, 4);
+  }
+  $('#eyeRank').textContent = rankOf(finest.gap);
+  $('#eyeGap').textContent = (mode === 'shades' ? 'Finest step you sorted: ' : 'Smallest gap you spotted: ') + gapText(finest.gap) + ' brightness';
+}
 
 function end(wrongIndex) {
   running = false;
@@ -327,6 +372,7 @@ function end(wrongIndex) {
     : mode === 'rush' ? (clockLeft <= 0 ? `Time! You found ${score}.` : `${score} found`)
     : `Game over — ${score} in a row`;
   $('#overText').textContent = note;
+  showEye();
   $('#over').hidden = false;
   $('#msg').textContent = mode === 'shades' ? 'This is how the last strip fades.' : wrongIndex == null ? '' : 'The odd one is outlined in green.';
 }
@@ -334,7 +380,8 @@ function end(wrongIndex) {
 $('#again').addEventListener('click', () => start(mode));
 $('#share').addEventListener('click', () => {
   const label = mode === 'daily' ? `Daily ${today()}` : mode === 'rush' ? 'Rush 60s' : mode === 'shades' ? 'Shades (strips sorted)' : 'Classic';
-  const text = `Odd Hue · ${label}: ${score}\nBALLPARK`;
+  const eye = finest ? ` · ${rankOf(finest.gap)} (${gapText(finest.gap)} gap)` : '';
+  const text = `Odd Hue · ${label}: ${score}${eye}\nBALLPARK`;
   navigator.clipboard?.writeText(text).then(() => toast('Copied!'), () => toast(text));
 });
 document.querySelectorAll('.modes button').forEach(b => b.addEventListener('click', () => start(b.dataset.mode)));
@@ -346,7 +393,7 @@ addEventListener('keydown', e => {
     if (mode === 'shades') tapTile(n - 1);
     else grid.querySelectorAll('button')[n - 1]?.click();
   }
-  if (e.key === 'm') { muted = !muted; store.set('muted', muted); toast(muted ? 'Sound off' : 'Sound on'); }
+  if (e.key === 'm') toggleMute();
 });
 
 function toast(t) {

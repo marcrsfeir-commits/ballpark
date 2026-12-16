@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<button id="mute" class="mute" aria-label="Sound on" title="Sound (M)"></button>
 <main class="wrap">
   <header>
     <h1>Odd Hue</h1>
@@ -34,6 +35,10 @@
     <p id="msg" class="msg">Tap the block that's different.</p>
     <div id="over" class="over" hidden>
       <p id="overTitle" class="over-title"></p>
+      <div id="eye" class="eye" hidden>
+        <div class="eye-sw"><canvas id="eyeA" width="4" height="4"></canvas><canvas id="eyeB" width="4" height="4"></canvas></div>
+        <div class="eye-txt"><span id="eyeRank" class="eye-rank"></span><span id="eyeGap" class="eye-gap"></span></div>
+      </div>
       <p id="overText" class="over-text"></p>
       <div class="over-btns">
         <button id="again" class="btn primary">Try again</button>

@@ -72,3 +72,25 @@ h1 { margin: 0; font-size: 44px; font-weight: 800; letter-spacing: -.02em; }
 .strip.solved.pop { animation: glow .75s ease; }
 @media (max-width: 420px) { .strip { height: 220px; gap: 6px; } .modes button { padding: 8px 11px; } }
 @media (prefers-reduced-motion: reduce) { .strip button { transition: none !important; } }
+
+/* ---------- sound toggle (phones had no way to mute: M key only) ---------- */
+.mute { position: fixed; top: 12px; right: 12px; z-index: 5; width: 40px; height: 40px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: rgba(255,255,255,.85); color: var(--muted); display: grid; place-items: center;
+  box-shadow: 0 2px 8px rgba(20,20,40,.08); }
+.mute svg { width: 20px; height: 20px; display: block; }
+.mute:hover { color: var(--ink); }
+
+/* ---------- tap feedback ---------- */
+.ring { position: absolute; pointer-events: none; border-radius: 12px; box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--accent);
+  animation: ring .38s ease-out forwards; }
+@keyframes ring { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.18); } }
+.hud b.bump { display: inline-block; animation: bump .22s ease; }
+@keyframes bump { 45% { transform: scale(1.35); color: var(--accent); } }
+
+/* ---------- end of run: the finest shade gap you spotted ---------- */
+.eye { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 12px auto 0; max-width: 340px; text-align: left; }
+.eye-sw { display: flex; flex: none; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.eye-sw canvas { display: block; width: 44px; height: 44px; }
+.eye-txt { display: flex; flex-direction: column; gap: 2px; }
+.eye-rank { font-weight: 700; font-size: 15px; color: var(--accent); }
+.eye-gap { font-size: 13px; color: var(--muted); }
