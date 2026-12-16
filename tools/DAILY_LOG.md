@@ -271,3 +271,16 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - KRILLDIVE: on phones the krill mascot can sit on the ruler's depth numbers, and the "YOU" tag can touch the end of a long quip line; give the mascot/YOU the same avoid treatment.
+
+## 2026-12-16 (Wed) — ODD HUE: sound button, hit rings, "your eye" readout
+- Odd Hue hadn't been touched since 12-03 and felt bare. Found by playing it at 375 px: there was no way to mute on a phone (M key only).
+- Sound toggle: drawn SVG speaker button, fixed top right, uses the existing `ballpark.oddhue.muted` key; M still works.
+- Game feel: a correct find draws a ring that grows and fades where the block was (the grid refreshes at once, so a find used to feel like nothing happened), and the score number bumps.
+- End of run: the smallest shade gap you actually found, shown as two swatches of those exact colours, a rank (Warming up ≥12%, Good eye ≥7, Sharp eye ≥4, Hawk eye ≥2.5, Pixel perfect below) and "Smallest gap you spotted: 5.8% brightness". Shades shows "Finest step you sorted". Hidden if you found nothing. Share text adds e.g. "· Sharp eye (5.8% gap)".
+- No change to round generation, the daily seed or saved keys (rand call order untouched).
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/oddhue-eye.mjs; tiles found by reading canvas pixels, real mouse at 1280×860 and real touch at 375×812): mute toggles + saves, clear of the title; ring shows on a find; Classic 18 in a row then a wrong tap → "Sharp eye", 5.8% (matches 24·0.92^17), swatches differ, share text right; wrong first tap → no eye box; Shades 2 strips sorted by swaps, timeout → "Finest step you sorted"; Rush 6 finds, timeout → "Time! You found 6." + eye box. 0 console errors, no horizontal scroll at both widths. Hub shows the UPDATED note at both widths, 0 errors. Screenshots looked right.
+- Version: 2ed6e67.
+
+### Ideas
+- Odd Hue: the light theme doesn't match the dark hub; a dark theme (or follow prefers-color-scheme) would fit better. Daily could show yesterday's score / a small history.
+- SANDLOT (last touched 11-03) and DOWNHILL (11-21) are due a play-through pass.
