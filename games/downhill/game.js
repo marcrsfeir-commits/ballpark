@@ -529,6 +529,57 @@ const speedLines = (() => {
   return { mesh: m, seg: Array.from({ length: SL }, () => new THREE.Vector3(0, 0, 1e9)) };
 })();
 
+// best-distance gate: a gold finish line, two posts and a "BEST 1,234 m" banner standing across the track where your
+// best run ended. Rolling through it is a NEW BEST moment. Built once, moved into place when its row is generated.
+const bestGate = (() => {
+  const g = new THREE.Group(); g.visible = false;
+  const gold = 0xffd166;
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 176;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const BW = W * LANES - 0.6, BH = BW * cv.height / cv.width, TOP = 3.75;
+  const banner = new THREE.Mesh(new THREE.PlaneGeometry(BW, BH), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+  banner.position.set(0, TOP - BH / 2, 0);
+  const postGeo = new THREE.BoxGeometry(0.16, TOP, 0.16), postMat = new THREE.MeshBasicMaterial({ color: gold, toneMapped: false });
+  const posts = [-1, 1].map(sd => { const m = new THREE.Mesh(postGeo, postMat); m.position.set(sd * (HALF + 0.12), TOP / 2, 0); return m; });
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(W * LANES, 0.34), new THREE.MeshBasicMaterial({ color: gold, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  line.rotation.x = -Math.PI / 2; line.position.y = 0.03;
+  g.add(banner, line, ...posts);
+  g.renderOrder = 2;
+  scene.add(g);
+  function label(m) {
+    const c = cv.getContext('2d'), w = cv.width, h = cv.height;
+    c.clearRect(0, 0, w, h);
+    c.fillStyle = 'rgba(26,8,40,0.82)'; c.strokeStyle = '#ffd166'; c.lineWidth = 10;
+    c.beginPath(); c.roundRect(8, 8, w - 16, h - 16, 34); c.fill(); c.stroke();
+    c.fillStyle = '#ffd166'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = '900 100px "Segoe UI", system-ui, sans-serif';
+    c.fillText(`BEST  ${fmtN(m)} m`, w / 2, h / 2 + 4, w - 80);
+    tex.needsUpdate = true;
+  }
+  const at = new THREE.Vector3(), aim = new THREE.Vector3();
+  return {
+    group: g, target: 0, placed: false, passed: false, ci: -1,
+    reset(start, best) {
+      this.target = best >= 100 ? start + best : 0; this.placed = false; this.passed = false; this.ci = -1; g.visible = false;
+      if (this.target) label(best);
+    },
+    // called every frame while playing: drop the gate onto its row once that row exists, hide it once well behind
+    update(ballCi) {
+      if (!this.target) return;
+      if (!this.placed) {
+        const ci = Math.floor(this.target / L), r = row(ci);
+        if (!r) return;
+        worldAt(r, this.target - ci * L, 0, 0, at);
+        g.position.copy(at); g.up.copy(r.U); g.lookAt(aim.copy(at).sub(r.F));
+        for (const p of posts) p.visible = !r.tunnel;
+        this.placed = true; this.ci = ci; g.visible = true;
+      } else if (g.visible && ballCi > this.ci + 8) g.visible = false;
+    },
+    flash() { line.material.opacity = 1; postMat.color.set(0xffffff); setTimeout(() => postMat.color.set(gold), 260); },
+  };
+})();
+function fmtN(n) { return Math.round(n).toLocaleString(); }
+
 // ---------- track generation ----------
 let rows, gen;
 const row = i => rows[i];
@@ -870,6 +921,7 @@ const sfx = {
   close: () => noiseBurst(0.25, 0.18, 3000),
   crash: () => { noiseBurst(0.6, 0.45); tone(160, 0.5, 'sawtooth', 0.12, 40); },
   fall: () => tone(500, 0.9, 'triangle', 0.1, 80),
+  best: () => { tone(660, 0.12, 'square', 0.05); tone(990, 0.12, 'square', 0.05, null, 0.1); tone(1320, 0.3, 'square', 0.06, null, 0.2); },
   ding: () => { tone(880, 0.12, 'square', 0.05); tone(1320, 0.18, 'square', 0.05, null, 0.09); },
   buy: () => { tone(660, 0.1, 'triangle', 0.08); tone(990, 0.16, 'triangle', 0.08, null, 0.08); },
   level: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, 'triangle', 0.09, null, i * 0.11)),
@@ -966,6 +1018,7 @@ function resetWorld() {
   ball.visible = true; parts.length = 0; trail.hist.length = 0;
   run = { bonus: 0, gems: 0, close: 0, maxAir: 0, combo: 0, comboT: 0, passed: new Set(), maxZone: 0, seg: null, floors: 0 };
   nextMilestone = 500;
+  bestGate.reset(startS, save.bestDist);
   applyZone(0, true);
   placeCamera(true);
   drawTrack(b.ci);
@@ -1513,6 +1566,7 @@ function frame(now) {
     if (wl > 1e-4) ball.quaternion.premultiply(spinQ.setFromAxisAngle(axis.copy(b.w).divideScalar(wl), wl * dt * 0.33));
     ensureTrack(b.ci);
     drawTrack(b.ci);
+    bestGate.update(b.ci);
     const z = zoneOf(b.ci);
     run.maxZone = Math.max(run.maxZone, Math.floor(b.ci / ZONE_ROWS));
     if (z !== zoneShown) applyZone(z);
@@ -1536,6 +1590,12 @@ function frame(now) {
     const m = mult();
     ui.mult.hidden = m < 2;
     if (m >= 2) ui.mult.textContent = `x${m} COMBO`;
+    if (bestGate.target && !bestGate.passed && progress() >= bestGate.target) {
+      bestGate.passed = true; run.beatBest = true; bestGate.flash();
+      toast('NEW BEST', `past ${fmt(bestGate.target - startS)} m`); sfx.best();
+      burst(b.p, 46, '#ffd166', 9, 5, 1.1, 1.4);
+      if (dist >= nextMilestone) nextMilestone += 500;   // don't let a milestone toast cover it
+    }
     if (dist >= nextMilestone) { if (zoneOf(b.ci) === zoneOf(b.ci - 3)) toast(`${fmt(nextMilestone)} m`); sfx.ding(); nextMilestone += 500; }
     if (rollGain && !muted) {
       rollGain.gain.value = b.grounded ? 0.04 + 0.09 * Math.min(1, sp / 36) : 0;
@@ -1596,3 +1656,4 @@ requestAnimationFrame(frame);
 window.__downhill = { kit, applySkin, get state() { return state; }, ball: b, start: startRun, rows: () => rows, save, setQuality, get run() { return run; }, openShop, openGoals, progress, difficulty, row,
   get lastDeath() { return lastDeath; }, get simT() { return simT; },
   fast(sec) { for (let k = 0; k < sec / SUB && state === 'play'; k++) { step(SUB); if (k % 20 === 0) ensureTrack(b.ci); } placeCamera(true); drawTrack(b.ci); return state; } };
+window.__dhGate = bestGate;
