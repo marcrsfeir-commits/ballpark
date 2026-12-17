@@ -284,3 +284,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - Odd Hue: the light theme doesn't match the dark hub; a dark theme (or follow prefers-color-scheme) would fit better. Daily could show yesterday's score / a small history.
 - SANDLOT (last touched 11-03) and DOWNHILL (11-21) are due a play-through pass.
+
+## 2026-12-17 (Thu) — DOWNHILL: BEST gate on the track
+- Play-through pass (12-16 idea). Played DOWNHILL at 1280×860 and 375×812: menu, runs, wipeout card, skins, goals all fine, 0 errors. What was missing: nothing in a run told you where your record was, so there was nothing to chase.
+- New `bestGate` in game.js: a gold finish line, two posts and a canvas banner "BEST 1,234 m" stand across the track at exactly start + bestDist (only once your best is ≥ 100 m). It's built once and dropped onto its row when that row is generated (~280 m ahead, fades in through the fog), hidden 8 rows after you pass. Posts hidden if the gate lands in a tunnel. Rolling through it: toast "NEW BEST / past N m", a three-note chime (`sfx.best`), gold burst; a 500 m milestone toast on the same frame is skipped so it doesn't cover it.
+- No save keys or track generation changed. Test hook `window.__dhGate`.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/dh-best.mjs with a lane-picking autopilot): bestDist 140 → gate placed and visible 32 m before it, rolled through in real time, toast "NEW BESTpast 140 m" at 1280×860 and 375×812; banner text reads the right way round; 0 console errors, no horizontal scroll. Hub shows the UPDATED note at both widths (hub-note-dh.mjs). Not checked: the tunnel case (didn't come up), 6x CPU throttle (4 extra meshes, skipped).
+- Version: 30d13af.
+
+### Ideas
+- DOWNHILL: a small "to best: 85 m" readout under the distance in the HUD; the wipeout card could say how far short of your best you were.
+- SANDLOT (last touched 11-03) is still due a play-through pass.
