@@ -3341,14 +3341,54 @@
   }
   tabsEl.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; refreshToolbar(); });
   listEl.addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (!b) return; selectTool(b.dataset.tool); });
-  searchEl.addEventListener('input', () => {
-    const q = searchEl.value.trim().toLowerCase();
+  // Search ranks tools by how well the NAME matches (exact, then starts with, then a word in the
+  // name starts with it, then anywhere in the name); a match only in the tip comes last. Results are
+  // one list across all tabs (CSS order), the best one is outlined and Enter picks it.
+  const sresEl = $('#sres');
+  let searchBest = null;
+  function searchScore(name, s, q) {
+    const words = q.split(/\s+/).filter(Boolean);
+    let total = 0;
+    for (const w of words) {
+      let sc = 0;
+      const parts = name.split(/[\s\-+]+/);
+      if (name === w) sc = 1000;
+      else if (parts[0] === w) sc = 900;
+      else if (parts.includes(w)) sc = 850;
+      else if (name.startsWith(w)) sc = 800;
+      else if (parts.some(p => p.startsWith(w))) sc = 600;
+      else if (name.includes(w)) sc = 400;
+      else if (s.includes(w)) sc = 100;
+      else return 0;
+      total += sc;
+    }
+    if (words.length > 1 && name === q) total += 1000;
+    return total;
+  }
+  function runSearch() {
+    const q = searchEl.value.trim().toLowerCase().replace(/\s+/g, ' ');
     toolsEl.classList.toggle('searching', !!q);
-    listEl.querySelectorAll('.tool').forEach(b => b.classList.toggle('nomatch', !!q && !b.dataset.s.includes(q)));
-  });
+    const btns = [...listEl.querySelectorAll('.tool')];
+    searchBest = null;
+    if (!q) { btns.forEach(b => { b.classList.remove('nomatch', 'best'); b.style.order = ''; }); sresEl.hidden = true; fitLabels(); return; }
+    const hits = [];
+    btns.forEach((b, i) => {
+      const t = toolById[b.dataset.tool], sc = searchScore(t.name.toLowerCase(), b.dataset.s, q);
+      b.classList.toggle('nomatch', !sc); b.classList.remove('best');
+      if (sc) hits.push({ b, sc, i });
+    });
+    hits.sort((a, b) => b.sc - a.sc || a.i - b.i);
+    hits.forEach((h, k) => { h.b.style.order = k; });
+    fitLabels();
+    sresEl.hidden = false;
+    if (!hits.length) { sresEl.textContent = `No tool matches "${searchEl.value.trim()}"`; return; }
+    searchBest = hits[0].b; searchBest.classList.add('best');
+    sresEl.innerHTML = `${hits.length} tool${hits.length > 1 ? 's' : ''} · <b>${toolById[searchBest.dataset.tool].name}</b> first<span class="kh">, <kbd>Enter</kbd> picks it</span>`;
+  }
+  searchEl.addEventListener('input', runSearch);
   searchEl.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { searchEl.value = ''; searchEl.dispatchEvent(new Event('input')); searchEl.blur(); }
-    else if (e.key === 'Enter') { const f = listEl.querySelector('.tool:not(.nomatch)'); if (f) { selectTool(f.dataset.tool); searchEl.blur(); } }
+    if (e.key === 'Escape') { searchEl.value = ''; runSearch(); searchEl.blur(); }
+    else if (e.key === 'Enter') { if (searchBest) { selectTool(searchBest.dataset.tool); searchEl.blur(); } }
   });
   subEl.addEventListener('click', e => { const b = e.target.closest('[data-tint]'); if (!b) return; paintIdx = +b.dataset.tint; updateSubopts(); });
   function updateSubopts() {
@@ -3365,7 +3405,26 @@
     listEl.querySelectorAll('.group').forEach(gp => gp.classList.toggle('on', gp.dataset.group === tab));
     listEl.querySelectorAll('.tool').forEach(b => { const on = b.dataset.tool === tool.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     updateSubopts();
+    fitLabels();
   }
+  // Long names (Flamethrower, Gunpowder, Time freeze...) are wider than a phone-sized tile: shrink
+  // those labels just enough to fit (never below 7.5px) instead of letting them spill into the next tile.
+  function fitLabels() {
+    listEl.querySelectorAll('.tool .lbl').forEach(l => {
+      if (l.style.fontSize) { l.style.fontSize = ''; l.style.letterSpacing = ''; }
+      const pb = l.parentElement, pcs = getComputedStyle(pb);
+      const box = pb.clientWidth - parseFloat(pcs.paddingLeft) - parseFloat(pcs.paddingRight);
+      if (box <= 0 || l.scrollWidth <= box) return;
+      const fs = parseFloat(getComputedStyle(l).fontSize);
+      l.style.letterSpacing = '0';
+      let size = Math.max(7.5, Math.floor(fs * box / l.scrollWidth * 10) / 10);
+      l.style.fontSize = size + 'px';
+      // text width isn't exactly proportional to font size (hinting), so step down until it really fits
+      while (size > 7.5 && l.scrollWidth > box) { size = Math.max(7.5, size - .3); l.style.fontSize = size + 'px'; }
+    });
+  }
+  let lblT = 0;
+  addEventListener('resize', () => { clearTimeout(lblT); lblT = setTimeout(fitLabels, 150); });
   let tipTimer = 0;
   function showTip(html) { tipEl.innerHTML = html; tipEl.classList.remove('fade'); clearTimeout(tipTimer); tipTimer = setTimeout(() => tipEl.classList.add('fade'), 4200); }
   function selectTool(id) {
@@ -3750,6 +3809,7 @@
   window.__sandlot = api;
 
   buildToolbar();
+  requestAnimationFrame(fitLabels);
   setBrush(brush);
   refreshCtrls();
   fit();
