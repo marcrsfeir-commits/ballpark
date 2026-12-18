@@ -295,3 +295,15 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - DOWNHILL: a small "to best: 85 m" readout under the distance in the HUD; the wipeout card could say how far short of your best you were.
 - SANDLOT (last touched 11-03) is still due a play-through pass.
+
+## 2026-12-18 (Fri) — SANDLOT: tool search that finds the right tool + labels that fit
+- Play-through pass (12-16/12-17 idea). Played SANDLOT at 1280×860 and 375×812 (all four tabs, painting water/lava/nitro): 0 errors, ~74–81 fps. Two rough edges found:
+  - **Search kept tab order**, and it matches the tips too, so typing "lava" listed Water first (its tip mentions lava) and Enter picked Water. Now `runSearch()` ranks by the NAME (exact 1000 > first word 900 > whole word 850 > prefix 800 > word prefix 600 > anywhere 400; tip-only 100; every query word must match), shows one ranked list across all tabs (CSS `order` + `.group{display:contents}` while searching), outlines the best match, Enter picks it (and jumps to its tab), and a line under the search says "11 tools · Lava first, Enter picks it" or "No tool matches ...". "gun" now lists Nail gun, Ricochet gun... before Gunpowder.
+  - **Long labels spilled out of their tiles** (Flamethrower, Gunpowder, Earthquake, Time freeze, Eyedropper, Thermobaric, Watermelon cannon), on desktop too. `fitLabels()` shrinks just those labels until they fit (min 7.5 px, letter-spacing 0), reruns on tab change, search and resize; phone tiles got 1 px side padding; ellipsis as a last resort.
+- No tools, save keys or sim code changed. UPDATED note: "Tool search puts the best match first; long tool names fit on phones".
+- Verified (puppeteer, SW bypassed; %TEMP%/bp-pptr/sand-search.mjs, sand-lbl2.mjs, sand-play.mjs, hub-note-sl.mjs): 8 queries ranked as expected at both widths, Enter picks Lava (Matter tab) and Sniper (Weapons tab), Esc restores the normal tabs with no leftover order; 0 clipped labels at 1280 and 375 across all tabs; 0 console errors, no horizontal scroll; hub shows the note at both widths. Screenshots looked right. Not fixed: at 320 px wide, Flamethrower and Thermobaric still end in an ellipsis.
+- Version: b0c517c.
+
+### Ideas
+- SANDLOT: on phones the tool tip box covers the bottom quarter of the world for 4 s after every tool pick; could sit above the canvas or be shorter on phones. Arrow keys in search to move the highlighted match.
+- DOWNHILL: "to best: 85 m" HUD readout (12-17 idea) still open.
