@@ -307,3 +307,17 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - SANDLOT: on phones the tool tip box covers the bottom quarter of the world for 4 s after every tool pick; could sit above the canvas or be shorter on phones. Arrow keys in search to move the highlighted match.
 - DOWNHILL: "to best: 85 m" HUD readout (12-17 idea) still open.
+
+## 2026-12-19 (Sat) — TO SCALE: the reveal shows real sizes
+- To Scale never told you how big anything actually is: after Lock In you got a score and "% too big", but no metres. Now on reveal:
+  - both names under the silhouettes carry their real size ("Horse · 2 m", "Violin · 59 cm"); the red one counts from your guess to the truth as the silhouette grows/shrinks
+  - measuring brackets fade in along the measured side (up the side for heights, along the top for lengths); the red one stands clear of the dashed guess box
+  - the guess tag reads "your guess 1.45 m"; the fact line adds "Real: **59 cm** · you said 1.45 m."
+  - the drag hint now hides on reveal (it sat on top of a wrapped name if you locked in without dragging)
+- `fmtSize()`: mm under 1 cm, cm under 1 m, then m (7 mm, 1.5 cm, 75 cm, 1.85 m, 72.7 m, 508 m). Sizes are the existing ones in objects.js. No change to rounds, scoring or save keys. UPDATED note: "The reveal now shows the real sizes, measured".
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/toscale-sizes.mjs, ts-wrap.mjs, hub-note-ts.mjs): full 5-round daily with real mouse drag at 1280×860 and real touch at 375×812 → each reveal's fact + labels right, results card; every curated pair + 150 random at 2 extreme guesses (438 reveals per width) → 0 label overlaps/clipping (phone wraps the red name to line 2 in 15, inside the canvas); 0 console errors, no horizontal scroll; hub shows the note at both widths. Screenshots looked right after two fixes (missing full stop before the fact; red bracket sat inside the guess box).
+- Version: f54ea08.
+
+### Ideas
+- To Scale: the results card rows could show the real size too ("Violin 59 cm · +146%").
+- To Scale: phone resize-arrow vs zoom stack (12-10 idea) still open.
