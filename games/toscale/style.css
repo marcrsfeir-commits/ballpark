@@ -24,6 +24,8 @@ h1 { margin: 0; font-size: 34px; font-weight: 800; }
 .ref { color: var(--blue); } .tgt { color: #ff5a63; }
 .names span { color: var(--muted); }
 .fact { color: #c9cfe0; font-size: 13px; margin-top: 2px; }
+.fact .real { color: var(--muted); white-space: nowrap; }
+.fact .real b { color: #ffd23f; }
 .lock { flex: none; padding: 12px 26px; border-radius: 999px; border: 0; background: var(--red); color: #fff; font-weight: 800; font-size: 15px; box-shadow: 0 6px 18px rgba(229,33,46,.35); }
 .lock:hover { filter: brightness(1.1); }
 .end { margin-top: 18px; padding: 18px; border-radius: 16px; background: #10172d; border: 1px solid #222c48; text-align: left; }

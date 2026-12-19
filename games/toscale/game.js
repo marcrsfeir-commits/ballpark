@@ -123,7 +123,28 @@ function resize() {
 }
 addEventListener('resize', resize);
 
-let tgtBox = { x: 0, y: 0, w: 0, h: 0 };
+let tgtBox = { x: 0, y: 0, w: 0, h: 0 }, revealAt = 0;
+// Real sizes, written the way people say them: 7 mm, 4.3 cm, 75 cm, 1.85 m, 12.3 m, 324 m.
+const trim = (v, n) => String(parseFloat(v.toFixed(n)));
+function fmtSize(m) {
+  if (m < 0.01) return trim(m * 1000, 1) + ' mm';
+  if (m < 1) return (m < 0.1 ? trim(m * 100, 1) : String(Math.round(m * 100))) + ' cm';
+  if (m < 10) return trim(m, 2) + ' m';
+  if (m < 100) return trim(m, 1) + ' m';
+  return Math.round(m) + ' m';
+}
+// After Lock In: a measuring bracket along the measured side (height = up the side, length = along the top).
+function bracket(box, o, color, side, alpha) {
+  g.save(); g.globalAlpha = alpha; g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+  if (o.axis === 'height') {
+    const x = side < 0 ? box.x - 7 : box.x + box.w + 7, t = box.y, b = box.y + box.h;
+    g.moveTo(x, t); g.lineTo(x, b); g.moveTo(x - 4, t); g.lineTo(x + 4, t); g.moveTo(x - 4, b); g.lineTo(x + 4, b);
+  } else {
+    const y = Math.max(4, box.y - 7), l = box.x, r = box.x + box.w;
+    g.moveTo(l, y); g.lineTo(r, y); g.moveTo(l, y - 4); g.lineTo(l, y + 4); g.moveTo(r, y - 4); g.lineTo(r, y + 4);
+  }
+  g.stroke(); g.restore();
+}
 function draw() {
   requestAnimationFrame(draw);
   if (!rounds.length) return;
@@ -151,13 +172,20 @@ function draw() {
   }
   tgtBox = put(tgt, td, RED, revealed ? 0.85 : 1);
   if (revealed) {                                        // tag on top of everything, kept on the canvas
-    const gh = dims(tgt, guess).h * ppm;
-    g.font = '700 10px Consolas, monospace'; g.lineJoin = 'round';
-    const tx = Math.min(W - 4 - g.measureText('your guess').width, x), ty = Math.max(12, ground - gh - 6);
-    g.strokeStyle = 'rgba(10,14,28,.85)'; g.lineWidth = 3; g.strokeText('your guess', tx, ty);
-    g.fillStyle = '#c9cfe0'; g.fillText('your guess', tx, ty);
+    const gh = dims(tgt, guess).h * ppm, tag = 'your guess ' + fmtSize(guess);
+    const a = Math.min(1, (performance.now() - revealAt) / 450);
+    bracket(rb, ref, BLUE, -1, a);
+    // the red bracket stands clear of the dashed guess box when the guess was wider
+    const outer = Math.min(W - 12 - tgtBox.x, Math.max(tgtBox.w, dims(tgt, guess).w * ppm));
+    bracket(tgt.axis === 'height' ? { ...tgtBox, w: outer } : tgtBox, tgt, '#ff5a63', 1, a);
+    g.font = '700 10px Consolas, monospace'; g.lineJoin = 'round'; g.textAlign = 'left';
+    const tx = Math.max(4, Math.min(W - 4 - g.measureText(tag).width, x)), ty = Math.max(12, ground - gh - 6);
+    g.strokeStyle = 'rgba(10,14,28,.85)'; g.lineWidth = 3; g.strokeText(tag, tx, ty);
+    g.fillStyle = '#c9cfe0'; g.fillText(tag, tx, ty);
   }
-  labels(ref.name, rb, tgt.name, tgtBox, ground, W);
+  // Once revealed the names carry the real sizes; the red one counts from your guess to the truth as it grows/shrinks.
+  if (revealed) labels(ref.name + ' \u00b7 ' + fmtSize(ref.size), rb, tgt.name + ' \u00b7 ' + fmtSize(shown), tgtBox, ground, W);
+  else labels(ref.name, rb, tgt.name, tgtBox, ground, W);
   if (!revealed) {                                       // resize handle
     const hx = tgtBox.x + tgtBox.w + 10, hy = Math.max(14, tgtBox.y - 10);
     g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(hx - 7, hy + 7); g.lineTo(hx + 5, hy - 5); g.moveTo(hx - 1, hy - 5); g.lineTo(hx + 5, hy - 5); g.lineTo(hx + 5, hy + 1); g.stroke();
@@ -166,7 +194,11 @@ function draw() {
 // Names under the two silhouettes. Centred under each one, but when the objects are
 // small and close the names would overlap, so they get pushed apart, kept on the
 // canvas, and the target name drops to a second line if they still don't fit.
-const short = t => t.length > 26 ? t.slice(0, 25) + '\u2026' : t;
+// A size suffix (" · 4.6 m") is kept whole; only the name part gets cut.
+const short = t => {
+  const i = t.indexOf(' \u00b7 '), name = i < 0 ? t : t.slice(0, i), tail = i < 0 ? '' : t.slice(i);
+  return (name.length > 26 ? name.slice(0, 25) + '\u2026' : name) + tail;
+};
 function labels(aText, a, bText, b, ground, W) {
   g.font = '600 11px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'left';
   const at = short(aText), bt = short(bText), GAP = 10, M = 4;
@@ -225,13 +257,13 @@ $('#lock').onclick = () => {
   if (!revealed) {
     const tgt = byId[rounds[ri].tgt], err = Math.abs(Math.log(guess / tgt.size));
     const pts = Math.round(100 * Math.exp(-2.5 * err));
-    revealed = true; zoom = 1; fit();
+    revealed = true; revealAt = performance.now(); zoom = 1; fit(); $('#hint').hidden = true;
     state.results[ri] = { pts, off: Math.round((guess / tgt.size - 1) * 100), pair: [rounds[ri].ref, rounds[ri].tgt] };
     if (!practice) store.set('day:' + day, state);
     if (endless && pts < ENDLESS_PASS) lives--;
     $('#badge').innerHTML = `${pts} <small>/ 100</small>`; $('#badge').hidden = false;
     const off = state.results[ri].off;
-    $('#fact').textContent = `${off === 0 ? 'Dead on!' : `You were ${Math.abs(off)}% ${off > 0 ? 'too big' : 'too small'}.`} ${tgt.fact || ''}`;
+    $('#fact').innerHTML = `${off === 0 ? 'Dead on!' : `You were ${Math.abs(off)}% ${off > 0 ? 'too big' : 'too small'}.`} <span class="real">Real: <b>${fmtSize(tgt.size)}</b> · you said ${fmtSize(guess)}.</span> ${tgt.fact || ''}`;
     $('#scoreLabel').textContent = state.results.reduce((s, x) => s + x.pts, 0);
     $('#lock').textContent = hasNext() ? 'Next Round →' : 'See Results →';
     if (endless) $('#roundLabel').innerHTML = `ROUND ${ri + 1} · ${lives ? HEART.repeat(lives) : 'OUT OF LIVES'}${pts < ENDLESS_PASS ? ' · −1 life (under ' + ENDLESS_PASS + ')' : ''}`;
