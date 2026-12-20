@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121a2e">
+<title>Blind Spot · BALLPARK</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 15 V8 Q8 3 11 8 V15 Z' fill='%23557a3c'/%3E%3Ccircle cx='3' cy='12' r='2' fill='%23ffb547'/%3E%3Cpath d='M8 1 V14' stroke='%23ffb547' stroke-width='1.4' stroke-dasharray='2 1.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<style>
+  .stage canvas { cursor: pointer; }
+  .btn.now { min-width: 190px; font-size: 18px; letter-spacing: .12em; }
+  .rows li { grid-template-columns: 40px 1fr auto auto; }
+  .rows li svg { width: 40px; height: 26px; }
+</style>
+</head>
+<body data-bp-pos="bl">
+<div class="app">
+  <header class="bar">
+    <div class="brand"><b>BLIND SPOT</b><span id="mode">DAILY</span></div>
+    <div class="pips" id="pips" aria-label="Rounds"></div>
+    <button class="icon" id="mute" type="button" aria-label="Mute sound"></button>
+  </header>
+  <div class="target" aria-live="polite">
+    <div class="ask" id="ask">When does it get there?</div>
+    <div class="hint" id="hint">Watch it go, then tap the moment it reaches the marker</div>
+  </div>
+  <div class="stage" id="stage"><canvas id="c" aria-label="Scene"></canvas><div class="pop" id="pop" hidden></div></div>
+  <footer class="foot">
+    <div class="msg" id="msg"></div>
+    <button class="btn now" id="act" type="button">Go</button>
+  </footer>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <div class="logo" id="logo"></div>
+    <h1>BLIND SPOT</h1>
+    <p class="lede">Something rolls, slides or falls, then <b>disappears behind cover</b>. Keep it moving in your head and tap the exact moment it reaches the marker. Some keep their speed, some don't.</p>
+    <div class="stats" id="stats"></div>
+    <button class="btn big" id="playDaily" type="button">Today's five</button>
+    <button class="btn ghost" id="playPractice" type="button">Practice (endless)</button>
+    <p class="keys">Tap the scene, the button, or press Space.</p>
+  </div>
+</div>
+
+<div class="overlay" id="results" hidden>
+  <div class="card">
+    <div class="kicker" id="rDate">TODAY</div>
+    <div class="total" id="rTotal">0</div>
+    <div class="outof">out of 500</div>
+    <div class="verdict" id="rVerdict"></div>
+    <ol class="rows" id="rRows"></ol>
+    <div class="row-btns">
+      <button class="btn big" id="share" type="button">Copy result</button>
+      <button class="btn ghost" id="toPractice" type="button">Practice</button>
+    </div>
+    <p class="next-in" id="nextIn"></p>
+  </div>
+</div>
+<script src="../../shared/bp.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

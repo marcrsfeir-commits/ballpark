@@ -158,6 +158,16 @@ const GAMES = [
       <circle cx="22" cy="62" r="4" fill="#fff"/></svg>`,
   },
   {
+    id: 'blindspot', name: 'BLIND SPOT', path: 'games/blindspot/', insp: 'original timing game',
+    blurb: 'A cart, a sliding stone, a falling sandbag: each one slips out of sight. Keep it moving in your head and tap the moment it reaches the marker. Five a day.',
+    bg: 'linear-gradient(165deg,#24365e 0%,#121a2e 65%,#0a0f1e 100%)', accent: '#ffb547', onAccent: '#2a1a02', glow: 'rgba(255,181,71,.3)',
+    art: `<svg viewBox="0 0 110 80" aria-hidden="true"><rect x="0" y="66" width="110" height="14" fill="#2a2418"/><rect x="0" y="63" width="110" height="3" fill="#9aa3ad"/>
+      <path d="M44 66 V32 Q70 12 100 32 V66 Z" fill="#4f6b35"/><path d="M44 66 V38 Q70 20 100 38 V66 Z" fill="#5d4a30"/><rect x="41" y="30" width="7" height="36" fill="#8b8378"/><rect x="96" y="30" width="7" height="36" fill="#8b8378"/>
+      <path d="M4 40 H32 L29 58 H7 Z" fill="#7b828c" stroke="#3b4048" stroke-width="2"/><circle cx="11" cy="61" r="4" fill="#2b2e34"/><circle cx="25" cy="61" r="4" fill="#2b2e34"/>
+      <path d="M78 2 V22" stroke="#3a3026" stroke-width="3"/><circle cx="78" cy="6" r="8" fill="rgba(255,200,90,.3)"/><rect x="74" y="1" width="8" height="10" rx="2" fill="#ffb547"/>
+      <path d="M78 25 V56" stroke="#ffb547" stroke-width="2.4" stroke-dasharray="5 4"/><path d="M72 62 L78 56 L84 62" stroke="#ffb547" stroke-width="2.4" fill="none"/></svg>`,
+  },
+  {
     id: 'breach', name: 'BREACH', path: 'games/breach/', insp: 'original 3D armour sandbox',
     blurb: 'Load a real target, from a car door to a tank, with crash-test dummies inside, and fire anything from a dart to a 120 mm rod at any speed. Slow it down a billion times and see what the armour saved them from.',
     bg: 'linear-gradient(160deg,#2b2520 0%,#121418 70%)', accent: '#ff7a1a', onAccent: '#2a1200', glow: 'rgba(255,122,26,.3)',
