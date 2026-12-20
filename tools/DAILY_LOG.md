@@ -321,3 +321,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - To Scale: the results card rows could show the real size too ("Violin 59 cm · +146%").
 - To Scale: phone resize-arrow vs zoom stack (12-10 idea) still open.
+
+## 2026-12-20 (Sun) — NEW GAME: BLIND SPOT (22 games)
+- `games/blindspot/` (index.html, style.css, game.js). Original timing game: something moves, slips behind cover, and you tap (scene, NOW button or Space) the moment it reaches the marker. On the tap the cover turns see-through: a dashed "YOU" ghost shows where it really was, a bar shows the gap, and it carries on to cross the marker (flash + sparks). Score per round: <=15 ms = 100, else min(99, 100*(1-(e-15)/585)^1.4), 0 at 600 ms; no tap within 1 s after = 0. Daily = 5 date-seeded rounds, same for everyone: 1 mine cart through a tunnel (steady, ~1-1.5 s hidden), 2 slow cart (~1.8-2.7 s hidden), 3 sliding stone that slows and stops behind a snow wall, 4 sandbag dropped from a balloon through a cloud (accelerating), 5 ball into a shed that bounces off the back wall, tap when it comes back under the lamp. Practice = endless random tiers.
+- Motions are exact formulas, so the true moment is known to the ms. Taps are timed from the pointerdown/keydown event's own timeStamp (not click). Switching tabs mid-run resets the round. Shadows are hidden while the thing is under cover (they leaked its position in the first build) and covers reach slightly below the ground line.
+- Keys `ballpark.blindspot.daily/stats/practice/muted`; test hooks `window.__blind` (state, make, posOf, ptsFor, start, go, tapAt); tests %TEMP%/bp-pptr/blind.mjs, hub-bs.mjs, bs-perf.mjs.
+- Hub: card + drawn tunnel/lamp icon, "twenty-two" games, 0 / 22, meta description.
+- Verified (puppeteer, SW bypassed, 1280x860 + 375x812): 3,000 generated rounds per tier, 0 failures, each one's true moment lands exactly on the marker, hidden times in range (1: 0.92-1.53 s, 2: 1.83-2.74, 3: 1.00-1.80, 4: 0.45-0.75, 5: 1.42-2.83), visible at least 0.85 s first; next 60 days of dailies generate. Full daily on desktop with mouse, Space and a real Space press at the true moment (spot on) → results 325/500, share text copied, hub card "TODAY · 412/500"-style label, reload shows "See today's result" + stats; phone practice of every kind with real touch taps on the scene; missed tap → 0 "no tap"; 0 console errors, no horizontal scroll; 6x CPU throttle: ~4 ms frames. Screenshots looked right after fixes (shadow leak; a 17 ms tap showed PERFECT; pop covered the balloon; phone scene floated mid-screen).
+- Version: d6dff47.
+
+### Ideas
+- BLIND SPOT: on phones the horizontal scenes are width-limited (~37 px per unit), so things look small; a closer camera that pans with the object could help. More kinds: a pendulum behind a curtain, a conveyor that speeds up, two objects at once. A "your bias" line on results (on average X ms early/late).
