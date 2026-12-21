@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Runner } from './sim.js';
-import { ITEMS, KINDS, JARS, JAR_TYPES, PICK, PICK_KINDS, capacity, MAX_BODIES } from './catalog.js';
+import { ITEMS, KINDS, JARS, JAR_TYPES, JAR_TYPES_OLD, PICK, PICK_KINDS, capacity, MAX_BODIES } from './catalog.js';
 
 const BP = window.Ballpark;
 const store = BP.store('jarful');
@@ -56,10 +56,10 @@ let fitDist = 17;
 function fitCamera(reset) {
   if (!dims) return;
   const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const halfW = dims.ext, halfH = dims.Hv / 2 + 1;
+  const L = (dims.lift || 0) + (dims.bail ? dims.top * 0.6 : 0), halfW = dims.ext, halfH = (dims.Hv + L) / 2 + 1;   // L: stem below / handle above
   fitDist = Math.max(halfH / t, halfW / (t * camera.aspect)) + dims.ext / 1.45;
   controls.minDistance = fitDist * 0.6; controls.maxDistance = fitDist * 1.6;
-  controls.target.set(0, dims.Hv * 0.45, 0);
+  controls.target.set(0, (dims.Hv + L) * 0.45, 0);
   const dir = camera.position.clone().sub(controls.target);
   if (reset || dir.lengthSq() < 1e-6) dir.set(0, 0.45, 1);
   const d = reset ? fitDist : THREE.MathUtils.clamp(dir.length(), controls.minDistance, controls.maxDistance);
@@ -255,6 +255,26 @@ function buildJarVisual(accent) {
       jarGroup.add(new THREE.Mesh(h, new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x2a2a34, transparent: true, opacity: 0.2, depthWrite: false })));
     }
   }
+  if (d.lift) {   // candy goblet: stem, knob and foot under the cup (the whole jar group sits `lift` above the table)
+    const L = d.lift, solid = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x2a2a34, transparent: true, opacity: 0.22, depthWrite: false });
+    const stem = new THREE.LatheGeometry([new THREE.Vector2(0.001, 0), new THREE.Vector2(d.R * 1.15, 0.02), new THREE.Vector2(d.R * 1.15, 0.1), new THREE.Vector2(0.32, 0.28), new THREE.Vector2(0.2, L * 0.45),
+      new THREE.Vector2(0.38, L * 0.55), new THREE.Vector2(0.2, L * 0.65), new THREE.Vector2(0.24, L - 0.15), new THREE.Vector2(d.R * 0.9, L - 0.02), new THREE.Vector2(d.R, L)], 32);
+    stem.translate(0, -L, 0);
+    jarGroup.add(new THREE.Mesh(stem, solid), ring(-L + 0.04, d.R * 1.15, edge));
+  }
+  if (d.type === 'square') {   // thick glass base you can see through, so it reads as a solid block vase
+    const base = new THREE.BoxGeometry(d.Rx * 2 + 0.1, 0.5, d.Rz * 2 + 0.1); base.translate(0, -0.25, 0);
+    jarGroup.add(new THREE.Mesh(base, new THREE.MeshLambertMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.18, depthWrite: false })), new THREE.LineSegments(new THREE.EdgesGeometry(base), edge));
+  }
+  if (d.bail) {   // glass pail: a wire handle over the top
+    const r = d.top + 0.12, up = Math.max(Hv, d.H) - 0.3, pts = [];
+    for (let i = 0; i <= 40; i++) { const a = i / 40 * Math.PI; pts.push(new THREE.Vector3(-Math.cos(a) * r, up + Math.sin(a) * r * 0.75, 0)); }
+    const wire = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.07, 6, false);
+    const metal = new THREE.MeshLambertMaterial({ color: 0x9aa3b2 });
+    const lug = s => { const g = new THREE.SphereGeometry(0.16, 10, 8); g.translate(s * r, up, 0); return new THREE.Mesh(g, metal); };
+    jarGroup.add(new THREE.Mesh(wire, metal), lug(1), lug(-1));
+  }
+  jarGroup.position.y = d.lift || 0;
   jarGroup.renderOrder = 1;
   scene.add(jarGroup);
 }
@@ -331,6 +351,7 @@ function newJar(cfg) {
   // and never updated; three then culls the whole pile whenever that stale sphere leaves the view. That was the
   // "jar empties when I rotate it / my friend never saw anything" bug. The pile is always on screen, so no culling.
   mesh.frustumCulled = false;
+  mesh.position.y = dims.lift || 0;   // same lift as the jar (goblet stem); the sim's floor is the cup floor
   mesh.count = 0;
   palette.length = 0;
   // real colours per item (a few shades of each), picked from the jar's own seeded rng
@@ -400,7 +421,7 @@ function cfgFor(rand, i, fill = false, pickOut = false) {
   const ranges = (pickOut ? [[24, 50], [40, 90], [60, 140], [90, 200], [130, 280]] : [[12, 40], [30, 80], [50, 140], [80, 220], [120, 300]])[Math.min(i, 4)];
   let count = Math.round(ranges[0] + rand() * (ranges[1] - ranges[0]));
   const pool = pickOut ? PICK_KINDS : KINDS;
-  let kind = pool[Math.floor(rand() * pool.length)], jar = JAR_TYPES[Math.floor(rand() * JAR_TYPES.length)];
+  let kind = pool[Math.floor(rand() * pool.length)], jars = mode === 'daily' && today < '2026-12-22' ? JAR_TYPES_OLD : JAR_TYPES, jar = jars[Math.floor(rand() * jars.length)];
   if (DEBUG) { const q = new URLSearchParams(location.search); if (ITEMS[q.get('kind')] && (!pickOut || PICK[q.get('kind')])) kind = q.get('kind'); if (JARS[q.get('jar')]) jar = q.get('jar'); }
   // big things in a small container: keep the pile around the rim instead of a mountain (or a capped stream)
   const cap = capacity(jar, kind), r2 = rand();

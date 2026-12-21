@@ -48,8 +48,13 @@ export const JARS = {
   bowl:     { name: 'bowl',      R: 2.2, top: 4.4,  H: 3.4 },
   tank:     { name: 'fish tank', rect: true, Rx: 3.6, Rz: 1.9, H: 4.6 },
   mug:      { name: 'glass mug', R: 2.5, top: 2.5,  H: 4.6, handle: true },
+  // added 2026-12-22 (the Daily only draws from these from that day on, so older Daily jars never shift)
+  square:   { name: 'square vase', rect: true, Rx: 1.7, Rz: 1.7, H: 7.4 },
+  goblet:   { name: 'candy goblet', R: 1.5, top: 3.4, H: 3.6, lift: 2.4 },   // lift: drawn on a stem; physics floor is the cup's floor
+  pail:     { name: 'glass pail', R: 2.3, top: 3.0, H: 4.8, bail: true },
 };
 export const JAR_TYPES = Object.keys(JARS);
+export const JAR_TYPES_OLD = JAR_TYPES.slice(0, 7);   // the 7 jars before 2026-12-22
 
 export function jarVolume(j) { return j.rect ? 4 * j.Rx * j.Rz * j.H : Math.PI * j.H / 3 * (j.R * j.R + j.R * j.top + j.top * j.top); }
 // roughly how many fit below the rim (random loose packing ~0.5 of the space)
