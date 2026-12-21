@@ -332,3 +332,16 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 
 ### Ideas
 - BLIND SPOT: on phones the horizontal scenes are width-limited (~37 px per unit), so things look small; a closer camera that pans with the object could help. More kinds: a pendulum behind a curtain, a conveyor that speeds up, two objects at once. A "your bias" line on results (on average X ms early/late).
+
+## 2026-12-21 (Mon) — JARFUL: 3 new containers (7 → 10)
+- Picks up the 12-05/12-11 "more containers" idea. All convex, so the existing plane-wall physics holds them exactly:
+  - **square vase** (rect 1.7 × 1.7, H 7.4): tall glass block with a thick clear base slab.
+  - **candy goblet** (R 1.5 → 3.4, H 3.6, `lift: 2.4`): wide flared cup on a drawn lathe stem (foot, knob). The physics floor is the cup floor; the jar group AND the item InstancedMesh are both raised by `lift`, and fitCamera adds the lift so the stem is in frame.
+  - **glass pail** (R 2.3 → 3.0, H 4.8, `bail: true`): wire handle arc + lugs over the rim; fitCamera adds room above for the handle. (First build had two band rings on the wall; they read as extra rims, removed.)
+- Daily: `cfgFor` draws from `JAR_TYPES_OLD` (the first 7) while today < 2026-12-22, so today's Daily jars did not shift; the new jars join the Daily from tomorrow. Practice/Over-Under/Fill To/Pick Out get them now. No rng calls added, no save keys changed. Help text lists them. UPDATED note: "3 new containers: square vase, candy goblet, glass pail".
+- Verified (puppeteer, SW bypassed; %TEMP%/bp-pptr/jar-cont.mjs, jar-fill3.mjs, jar-cont-vp.mjs, hub-note-jar.mjs): all 15 kinds × 3 new jars settle with count = inJar = shown, 0 removed, 0 errors; Fill To pours of 104–320 items (gumball/goblet, pingpong/pail, duck/square, domino/goblet, brick/pail, pawn/square) exact, 0 escapes; Practice at 1280×860 and 375×812 in each new jar: 0 console errors, no horizontal scroll; today's Daily still an old jar; hub shows the note at both widths. Screenshots looked right (goblet stem and pail handle fully in frame on phone). Not checked: a real Daily on 12-22 with a new jar (date gate is a plain string compare), 6x CPU throttle (no extra bodies, a few static meshes).
+- Version: 0378304.
+
+### Ideas
+- Jarful: the square vase is tall, so small Daily counts look sparse in it; could weight count ranges by jar height. A "Pick Out" daily round (needs its own seed key).
+- DOWNHILL "to best" HUD readout and To Scale results-card real sizes still open.
