@@ -345,3 +345,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - Jarful: the square vase is tall, so small Daily counts look sparse in it; could weight count ranges by jar height. A "Pick Out" daily round (needs its own seed key).
 - DOWNHILL "to best" HUD readout and To Scale results-card real sizes still open.
+
+## 2026-12-22 (Tue) — KRILLDIVE: Christmas pack + Christmas Dailies (48 packs)
+- `krilldive/data/packs/christmas` (source of truth), synced into the hub. 21 prompts / 2,656 answers: tree decorations, Christmas characters, sweet treats, Nativity, singers with a Christmas song, words starting with "snow", cold-weather clothes / A Christmas Carol, "Merry Christmas" in other languages, savoury dinner food, things Santa has, words of Jingle Bells, Home Alone 1-2, snowy animals / The Nutcracker, countries south of the Equator, stocking and cracker fillers, Christmas film actors, things people do, conifers, baking ingredients. Nothing repeats the Holidays pack. Emblem in sprites.js (fir, lights, present).
+- **Christmas Dailies:** pack.json can now claim dates: `"dailyDays": {"12-24": 0, "12-25": 1, "12-26": 2}` = that chapter is the Daily that day (`festive(n)` in app.js; home tagline says "THE CHRISTMAS DIVE"). A Daily already picked on a device is kept. No save keys changed. Note: `Library.daily()` in engine.js is NOT used; app.js `dailyPrompts()` picks per device.
+- Verified: validate.js 0 errors (1 warning: Jingle Bells has 37 answers, a closed set); all 4,224 answers/aliases match themselves; ~250 typical and wrong inputs checked. match-test.mjs still exits FAIL on "nerf" (words-09) and lists 5 cross matches, none in this pack. Puppeteer (%TEMP%/bp-pptr/kd-xmas.mjs, "hub" arg for the hub check), SW bypassed, 1280x860 + 375x812: CH 1 played to the results screen, clock faked to 24/25/26 Dec = the right chapter, 22 Dec = normal Daily, hub note shows, 0 console errors, no horizontal scroll. Screenshots looked right. CH 2 and 3 were opened but not played through.
+- Version: e3afe70.
+
+### Ideas
+- KRILLDIVE: on phones the results header ("CHRISTMAS · CH 1") sits behind the sound/settings/wardrobe buttons (every pack), and the YOU tag touches long quips.
+- KRILLDIVE: "nerf" is rejected for words-09 "Name a toy" (needs an alias on Nerf gun).
+- Seasonal Dailies for other packs via `dailyDays` (Halloween on 31 Oct).
