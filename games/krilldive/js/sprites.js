@@ -654,6 +654,18 @@ export function packArt(id) {
         for (const [x, y] of [[4, 5], [9, 2], [25, 19], [21, 24], [3, 13], [28, 11], [16, 6]]) px(g, x, y, '#cfd8ff');
         break;
       }
+      case 'christmas': { // snowy fir with lights, a gold star and one present
+        g.fillStyle = '#7a4a22'; g.fillRect(12, 22, 4, 4);
+        g.fillStyle = '#1f8a4c'; poly(g, [14, 4, 20, 11, 8, 11]); poly(g, [14, 8, 22, 17, 6, 17]); poly(g, [14, 13, 25, 23, 3, 23]);
+        snap(g, w, h); shade(g, w, h, '#4cc47c', '#0d4a28');
+        for (const [x, y] of [[10, 10], [11, 10], [17, 10], [8, 16], [9, 16], [18, 16], [19, 16], [5, 22], [6, 22], [7, 22], [21, 22], [22, 22]]) px(g, x, y, '#eef6ff');
+        for (const [x, y, c] of [[13, 9, '#ff5a5f'], [16, 12, '#ffd23f'], [11, 14, '#6fd3ff'], [15, 16, '#ff5a5f'], [9, 19, '#ffd23f'], [13, 20, '#ff8adf'], [18, 20, '#6fd3ff']]) px(g, x, y, c);
+        for (const [x, y] of [[14, 1], [13, 2], [14, 2], [15, 2], [12, 3], [13, 3], [14, 3], [15, 3], [16, 3], [13, 4], [15, 4]]) px(g, x, y, '#ffe066');
+        g.fillStyle = '#d8343f'; g.fillRect(20, 20, 8, 6);
+        g.fillStyle = '#ffd23f'; g.fillRect(23, 20, 2, 6); g.fillRect(22, 19, 1, 1); g.fillRect(25, 19, 1, 1);
+        for (const [x, y] of [[3, 5], [25, 4], [27, 13], [2, 14], [7, 2], [22, 9]]) px(g, x, y, '#ffffff');
+        break;
+      }
       case 'potter': { // pointed wizard hat with a gold band, stars and a wand spark
         g.fillStyle = '#4b2a7a'; poly(g, [8, 20, 13, 9, 15, 4, 19, 2, 23, 3, 18, 5, 17, 10, 20, 20]);
         g.fillStyle = '#4b2a7a'; ell(g, 14, 21, 12, 3);

@@ -193,7 +193,7 @@ function renderHomeText() {
     return;
   }
   if (homeMode === 'daily') {
-    $('#tagline').textContent = 'THE DAILY DIVE';
+    $('#tagline').textContent = festive(n) ? `THE ${festive(n).pack.name.toUpperCase()} DIVE` : 'THE DAILY DIVE';
     $('#homeSub').textContent = `${ROUNDS} prompts · ${settings.timer ? settings.timer + ' seconds each' : 'no clock'} · rarer answers sink deeper`;
     $('#diveNo').textContent = `DIVE #${n}`;
     $('#modeBtn').textContent = 'UNLIMITED ∞'; $('#modeBtn').dataset.go = 'endless'; $('#modeBtn').classList.remove('on');
@@ -265,12 +265,22 @@ function startEndless() {
   startRun({ mode: 'endless', n, key: `endless-${n}`, prompts: lib.endlessPick(store.data.seen, store.data.seenTick) });
 }
 
+// A pack can claim a date for the Daily (pack.json "dailyDays": { "12-25": 1 } = its chapter 2 on Christmas Day).
+function festive(n) {
+  const md = todayKey(dateForDive(n)).slice(5);
+  for (const p of lib?.packs || []) {
+    const prompts = p.chapters[p.dailyDays?.[md]];
+    if (prompts?.length === ROUNDS) return { pack: p, prompts: prompts.slice() };
+  }
+  return null;
+}
+
 // Daily dive n: 7 prompts this device hasn't seen yet, picked once and then kept for that day.
 function dailyPrompts(n) {
   const sets = store.data.dailySets || (store.data.dailySets = {});
   const kept = (sets[n] || []).map(id => lib.byId.get(id));
   if (kept.length === ROUNDS && kept.every(Boolean)) return kept;
-  const fresh = lib.fresh(store.data.seen);
+  const fresh = festive(n)?.prompts || lib.fresh(store.data.seen);
   sets[n] = fresh.map(q => q.id);
   store.save();
   return fresh;
