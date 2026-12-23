@@ -46,6 +46,9 @@ export const MARKERS = [
   [7000, 'R', 'the trench floor — a perfect dive ends here ──'],
 ];
 
+// rough on-screen size of each creature, px
+const LIFE_SIZE = { fish: [30, 20], bigfish: [60, 38], jelly: [44, 58], whale: [264, 84], squid: [90, 60], angler: [84, 56], eel: [110, 34], snail: [64, 36] };
+
 export class Ocean {
   constructor(canvas) {
     this.cv = canvas;
@@ -65,6 +68,10 @@ export class Ocean {
     this.avoidSel = '';
     this._avoid = []; this._avoidAt = -1;
     this._mkFade = new Float32Array(MARKERS.length).fill(1);
+    // Bare text with no panel behind it: sea creatures and the mascot dim while they pass behind it.
+    this.textSel = '';
+    this._text = []; this._textAt = -1;
+    this._msFade = 1; this._rulerFade = 1;
     this.resize();
     this.mascot.x = this.W * 0.82; this.mascot.y = this.H * 0.5;
     this._populate();
@@ -134,6 +141,7 @@ export class Ocean {
     this.bubbles = this.bubbles.filter(b => (b.age += dt) < b.life);
     for (const b of this.bubbles) { b.m -= dt * (14 + b.r * 6); b.x += Math.sin(this.t * 4 + b.ph) * 0.3; }
     this._fadeMarkers(dt);
+    this._fadeLife(dt);
     // mascot easing
     const ms = this.mascot, mk = this.motion ? 1 - Math.exp(-dt * 2.2) : 1;
     const ox = ms.x;
@@ -251,6 +259,39 @@ export class Ocean {
     return (this._avoid = out);
   }
 
+  // Tight boxes around the text itself (not its full-width block), so only what is really behind it dims.
+  _textRects() {
+    if (!this.textSel) return this._text;
+    if (this._textAt >= 0 && this.t - this._textAt < 0.12) return this._text;
+    this._textAt = this.t;
+    const out = [], range = document.createRange();
+    for (const el of document.querySelectorAll(this.textSel)) {
+      range.selectNodeContents(el);
+      const r = range.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < this.H) out.push(r);
+    }
+    return (this._text = out);
+  }
+
+  _fadeLife(dt) {
+    const rects = this._textRects(), k = this.motion ? 1 - Math.exp(-dt * 6) : 1;
+    const hit = (l, t, r, b) => rects.some(q => l < q.right + 4 && r > q.left - 4 && t < q.bottom + 4 && b > q.top - 4);
+    const top = this.depthAt(-120), bot = this.depthAt(this.H + 40);
+    for (const c of this.life) {
+      if (c.fade === undefined) c.fade = 1;
+      const size = LIFE_SIZE[c.big ? 'bigfish' : c.type];
+      if (!size || c.d < top || c.d > bot) { c.fade = 1; continue; }
+      const x = c.x * this.W, y = this.y(c.d), [w, h] = size;
+      const l = c.type === 'squid' ? x - w / 2 : c.dir < 0 ? x - w : x, t = c.type === 'squid' ? y - h / 2 : y - 4;
+      c.fade += ((hit(l, t, l + w, t + h + 8) ? 0.13 : 1) - c.fade) * k;
+    }
+    const ms = this.mascot;
+    this._msFade += ((hit(ms.x - 24, ms.y - 18, ms.x + 24, ms.y + 18) ? 0.13 : 1) - this._msFade) * k;
+    // a full-width page (results, packs, archive on a phone) covers the ruler
+    const covered = rects.some(q => q.right > this.W - 60 && q.height > this.H * 0.5);
+    this._rulerFade += ((covered ? 0 : 1) - this._rulerFade) * k;
+  }
+
   _markerBox(i) {
     const [m, side, text] = MARKERS[i];
     const g = this.g;
@@ -297,13 +338,15 @@ export class Ocean {
     for (const c of this.life) {
       if (c.d < top - 60 || c.d > bot + 60) continue;
       const x = Math.round(c.x * W), yy = Math.round(this.y(c.d) + Math.sin(t * 0.8 + c.ph) * 4);
+      const f = c.fade ?? 1;
       g.save();
+      g.globalAlpha = f;
       if (c.dir < 0) { g.translate(x, yy); g.scale(-1, 1); g.translate(-x, -yy); }
       switch (c.type) {
         case 'fish': {
           const shade = c.d < 300 ? '#0c2236' : '#0a1828';
           const img = S.fish(shade, null, c.big ? 'b' : 's'), sc = c.big ? 3 : 2;
-          g.globalAlpha = c.d > 600 ? 0.6 : 1;
+          g.globalAlpha = (c.d > 600 ? 0.6 : 1) * f;
           g.drawImage(img, x, yy, img.width * sc, img.height * sc);
           break;
         }
@@ -312,7 +355,7 @@ export class Ocean {
           const img = S.jelly(col, col);
           const pulse = 1 + Math.sin(t * 2 + c.ph) * 0.06;
           this._glow(g, x + 21, yy + 15, 34, c.hue < 0.5 ? 'rgba(255,140,210,0.18)' : 'rgba(120,230,255,0.18)');
-          g.globalAlpha = 0.55;
+          g.globalAlpha = (0.55) * f;
           g.drawImage(img, x, yy, img.width * 3, img.height * 3 * pulse);
           break;
         }
@@ -323,7 +366,7 @@ export class Ocean {
         }
         case 'squid': {
           const img = S.squid('#7a1830', 'deep');
-          g.globalAlpha = 0.75;
+          g.globalAlpha = (0.75) * f;
           g.save(); g.translate(x, yy); g.rotate(Math.PI / 2 * (c.dir > 0 ? 1 : 1)); g.drawImage(img, -20, -20, img.width * 3, img.height * 3); g.restore();
           break;
         }
@@ -336,14 +379,14 @@ export class Ocean {
         }
         case 'eel': {
           const img = S.eel('#12201f');
-          g.globalAlpha = 0.85;
+          g.globalAlpha = (0.85) * f;
           g.drawImage(img, x, yy, img.width * 3, img.height * 3);
           break;
         }
         case 'snail': {
           const img = S.snailfish();
           this._glow(g, x + 27, yy + 13, 26, 'rgba(255,200,215,0.12)');
-          g.globalAlpha = 0.65;
+          g.globalAlpha = (0.65) * f;
           g.drawImage(img, x, yy, img.width * 3, img.height * 3);
           break;
         }
@@ -358,9 +401,9 @@ export class Ocean {
     // the Titanic wreck, resting at 3,800 m
     if (top < 3850 && bot > 3700) {
       const img = S.titanic();
-      g.globalAlpha = 0.9;
+      g.globalAlpha = (0.9) * f;
       g.drawImage(img, Math.round(this.W * 0.08), Math.round(this.y(3800) - 120), img.width * 3, img.height * 3);
-      g.globalAlpha = 1;
+      g.globalAlpha = (1) * f;
     }
   }
 
@@ -441,7 +484,8 @@ export class Ocean {
   }
 
   _ruler(g, top, bot) {
-    if (!this.showRuler) return;
+    if (!this.showRuler || this._rulerFade < 0.02) return;
+    g.save(); g.globalAlpha = this._rulerFade;
     const x = this.W - 14, surfY = Math.max(0, this.y(0));
     g.fillStyle = 'rgba(150,185,215,0.35)';
     g.fillRect(x, surfY, 1, this.H - surfY);
@@ -465,6 +509,7 @@ export class Ocean {
         g.fillText('YOU', x - 20, yy);
       }
     }
+    g.restore();
     g.textAlign = 'left';
   }
 
@@ -474,8 +519,9 @@ export class Ocean {
     const img = S.MASCOTS[ms.skin]?.draw(ms.frame) || S.krill('krill', ms.frame);
     const sc = 2, w = img.width * sc, h = img.height * sc;
     const bob = Math.sin(this.t * 2.2) * 3;
-    this._glow(g, ms.x, ms.y + bob, 42, S.MASCOT_GLOW[ms.skin] || S.MASCOT_GLOW.krill);
     g.save();
+    g.globalAlpha = this._msFade;
+    this._glow(g, ms.x, ms.y + bob, 42, S.MASCOT_GLOW[ms.skin] || S.MASCOT_GLOW.krill);
     g.translate(Math.round(ms.x), Math.round(ms.y + bob));
     g.scale(ms.face, 1);
     g.drawImage(img, -Math.round(w / 2), -Math.round(h / 2), w, h);

@@ -147,8 +147,9 @@ body.in-game .home-only { display: none; }
 .rc-answer { margin-top: 18px; font-size: 16px; font-weight: 700; color: #f1f6ff; }
 .rc-pts { margin-top: 18px; font-size: 15px; font-weight: 700; letter-spacing: .04em; }
 .rc-pts .pts { color: var(--pink); }
-.rc-quip { margin: 14px auto 0; max-width: 380px; font-size: 11px; letter-spacing: .1em; line-height: 1.7; color: #7f9cbb; }
-.rc-note { display: block; margin-top: 8px; font-size: 9px; letter-spacing: .2em; color: #4f6f8e; }
+.rc-quip { margin: 14px auto 0; max-width: 380px; font-size: 11px; letter-spacing: .1em; line-height: 1.7; color: #a9c3dc; }
+.rc-note { display: block; margin-top: 8px; font-size: 9px; letter-spacing: .2em; color: #86a5c4; }
+.rc-answer, .rc-pts, .rc-quip, .rc-note { text-shadow: 0 1px 3px rgba(4,12,24,.75); }
 .mid-btn { position: absolute; left: 50%; bottom: 12vh; transform: translateX(-50%); padding: 14px 26px; font-size: 13px; font-weight: 700; letter-spacing: .25em; background: rgba(10,20,36,.9); border: 2px solid var(--pink); box-shadow: 0 0 18px rgba(255,79,139,.35); animation: rise2 .4s; }
 .mid-btn:hover { box-shadow: 0 0 28px rgba(255,79,139,.6); }
 @keyframes rise2 { from { opacity: 0; } }
@@ -279,6 +280,16 @@ select { font: 10px var(--mono); background: #0d1a2e; color: #cfe3f7; border: 1p
   #answerBar { grid-template-columns: 46px 1fr auto; }
   .timer, .timer svg { width: 46px; height: 46px; }
   #diveBtn { padding: 0 12px; }
+  /* HUD progress gets its own panel: unreadable on the bright sky otherwise */
+  .hud-prog { padding: 9px 8px 7px; background: var(--panel); clip-path: var(--notch); }
+  #hud small { letter-spacing: .16em; color: #9db8d3; }
+  /* keep result text clear of the depth ruler and its YOU tag */
+  .rc-answer, .rc-quip, .rc-note { max-width: calc(100vw - 116px); margin-left: auto; margin-right: auto; }
+  /* page header: the dive name goes on its own line, below the corner buttons */
+  .page-head { flex-wrap: wrap; row-gap: 16px; }
+  .page-head .meta { flex: 0 0 calc(100% + 40px); margin-left: -40px; text-align: left; }
+  #sideBtns { transition: opacity .2s, visibility .2s; }
+  body.scrolled:not(.in-game) #sideBtns { opacity: 0; visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   #logo { animation: none; }

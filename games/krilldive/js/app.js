@@ -23,6 +23,8 @@ const ocean = new Ocean($('#ocean'));
 ocean.motion = settings.motion;
 // background depth notes fade out wherever they would sit behind page text
 ocean.avoidSel = '#hud, #promptCard, #countdown, #answerBar, #stone, #resultCard > *, #nextBtn, #home .hero > *, #home .below > *';
+ocean.avoidSel += ', .page:not([hidden]) > .page-inner';
+ocean.textSel = '#resultCard:not([hidden]) > :not(.rc-icon), .page:not([hidden]) > .page-inner, #howto:not([hidden])';
 window.__kdOcean = ocean; // read-only test hook
 ocean.mascot.skin = S.MASCOTS[settings.skin] ? settings.skin : 'krill';
 ocean.showRuler = true;
@@ -100,7 +102,8 @@ function tick(dt) {
     }
   } else if (phase === 'intro' || phase === 'answer' || phase === 'judging') {
     const r = $('#promptCard').getBoundingClientRect();
-    ms.tx = Math.min(W - 40, r.right + 34); ms.ty = r.top + 34;
+    const beside = r.right + 60 < W;                       // no room beside the card on a phone: sit on top of it
+    ms.tx = beside ? r.right + 34 : r.right - 40; ms.ty = beside ? r.top + 34 : r.top - 20;
   } else if (phase === 'result' || phase === 'final') {
     ms.tx = W * 0.5 + Math.min(220, W * 0.36); ms.ty = H * 0.2;
   }
@@ -169,7 +172,7 @@ function tick(dt) {
 function renderHome() {
   phase = 'home';
   run = null;
-  document.body.classList.remove('in-game');
+  document.body.classList.remove('in-game', 'scrolled');
   for (const id of ['#game', '#results', '#packs', '#archive']) $(id).hidden = true;
   $('#home').hidden = false;
   ocean.tiers = null; ocean.showYou = false;
@@ -577,7 +580,7 @@ function normalCdf(z) {
 
 function showResults(r) {
   phase = 'final';
-  document.body.classList.remove('in-game');
+  document.body.classList.remove('in-game', 'scrolled');
   for (const id of ['#home', '#game', '#packs', '#archive']) $(id).hidden = true;
   ocean.showYou = true; ocean.tiers = null;
   game.ascent = r.mode === 'ascent';
@@ -609,7 +612,7 @@ function showResults(r) {
   let path = `M0 ${Hc}`;
   for (let x = 0; x <= MAX_SCORE; x += 10) path += ` L${(x / MAX_SCORE * W).toFixed(1)} ${(Hc - pdf(x) * 74).toFixed(1)}`;
   const ux = (r.score / MAX_SCORE) * W, uy = Hc - pdf(r.score) * 74;
-  const ticks = [0, 100, 200, 300, 400, 500, 600, 700].map(v => `<text x="${v / MAX_SCORE * W}" y="${Hc + 14}" text-anchor="middle">${v}</text>`).join('');
+  const ticks = [0, 100, 200, 300, 400, 500, 600, 700].filter(v => Math.abs(v - r.score) > 34).map(v => `<text x="${v / MAX_SCORE * W}" y="${Hc + 14}" text-anchor="middle">${v}</text>`).join('');
   const curve = h('div', 'curve');
   curve.innerHTML = `<svg viewBox="0 -6 ${W} ${Hc + 22}" font-family="Consolas, monospace" font-size="7" fill="#5f7f9e">
     <defs><linearGradient id="cg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#46d3f0" stop-opacity=".55"/><stop offset="1" stop-color="#46d3f0" stop-opacity=".04"/></linearGradient></defs>
@@ -763,7 +766,7 @@ function startPack(id, ch) {
 
 function showPacks() {
   phase = 'page';
-  document.body.classList.remove('in-game');
+  document.body.classList.remove('in-game', 'scrolled');
   for (const id of ['#home', '#game', '#results', '#archive']) $(id).hidden = true;
   ocean.showYou = false;
   ocean.setCamera(1400, 0.5);
@@ -772,7 +775,7 @@ function showPacks() {
   const inner = h('div', 'page-inner');
   page.replaceChildren(inner);
   const head = h('div', 'page-head');
-  head.append(pixelText('KRILLDIVE', { px: 4, color: '#f6f3ff', chroma: ['#ff3f86', '#2fd6ff'] }));
+  head.append(pixelText('KRILLDIVE', { px: innerWidth < 520 ? 3 : 4, color: '#f6f3ff', chroma: ['#ff3f86', '#2fd6ff'] }));
   inner.append(head);
   inner.append(h('div', 'page-title', 'THEMED PACKS · BEYOND THE DAILY DIVE · ALL FREE'));
   if (!lib || !lib.packs.length) inner.append(h('p', 'loadmsg', 'No packs loaded yet.'));
@@ -809,7 +812,7 @@ function showPacks() {
 
 function showArchive() {
   phase = 'page';
-  document.body.classList.remove('in-game');
+  document.body.classList.remove('in-game', 'scrolled');
   for (const id of ['#home', '#game', '#results', '#packs']) $(id).hidden = true;
   ocean.showYou = false;
   ocean.setCamera(3000, 0.5);
@@ -818,7 +821,7 @@ function showArchive() {
   const inner = h('div', 'page-inner');
   page.replaceChildren(inner);
   const head = h('div', 'page-head');
-  head.append(pixelText('KRILLDIVE', { px: 4, color: '#f6f3ff', chroma: ['#ff3f86', '#2fd6ff'] }));
+  head.append(pixelText('KRILLDIVE', { px: innerWidth < 520 ? 3 : 4, color: '#f6f3ff', chroma: ['#ff3f86', '#2fd6ff'] }));
   inner.append(head);
   inner.append(h('div', 'page-title', 'THE LOGBOOK · EVERY DAILY DIVE, RESURFACEABLE'));
   const grid = h('div', 'arch-grid');
@@ -841,6 +844,11 @@ function showArchive() {
   b.onclick = () => { homeMode = 'daily'; renderHome(); };
   back.append(b);
   inner.append(back);
+}
+
+// On phones the corner buttons would cover the page's right-hand numbers, so they step aside while scrolled.
+for (const id of ['#results', '#packs', '#archive']) {
+  $(id).addEventListener('scroll', e => document.body.classList.toggle('scrolled', !e.target.hidden && e.target.scrollTop > 24), { passive: true });
 }
 
 // ---------------------------------------------------------------- navigation
