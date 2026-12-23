@@ -356,3 +356,18 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - KRILLDIVE: on phones the results header ("CHRISTMAS · CH 1") sits behind the sound/settings/wardrobe buttons (every pack), and the YOU tag touches long quips.
 - KRILLDIVE: "nerf" is rejected for words-09 "Name a toy" (needs an alias on Nerf gun).
 - Seasonal Dailies for other packs via `dailyDays` (Halloween on 31 Oct).
+
+## 2026-12-23 (Wed) — KRILLDIVE: phone readability pass + Christmas Dailies played through
+- Played the 25 and 26 Dec Dailies (Christmas CH 2 and 3, not played through on 12-22) to the results screen with the clock faked. Both work. The screenshots showed the overlaps below, in every pack, mostly on phones. Fixed in the source (`D:\Claude Work\krilldive`), synced:
+  - **Results header** ("DIVE #102 COMPLETE") sat behind the sound/settings/wardrobe buttons: it now has its own line under the logo. Those buttons step aside while a page is scrolled (`body.scrolled`), so they no longer cover the scores. Packs/Archive logo is one size smaller on phones.
+  - **Sea life and the krill** swam through the answer text ("DEEP CUT", quips): each creature and the mascot now fades to 13% while it is behind bare text (`Ocean.textSel`, tight text boxes, `LIFE_SIZE`). On phones the ruler, YOU tag and depth notes no longer show through the results/packs/archive pages.
+  - **YOU tag** touched long quips: result text is narrower on phones. Quips and notes are lighter with a soft shadow.
+  - "PROMPT 1 OF 7" was unreadable on the bright sky: it has a panel on phones. The krill sits on top of the prompt card instead of hiding behind it.
+  - Score curve: the number under "YOU" is dropped instead of printed over.
+- "nerf" / "nerf blaster" now count as Nerf gun (words-09).
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/kd-day.mjs + kd-pages.mjs): both Dailies, 7 prompts one per tier, 1280x860 and 375x812 (25 Dec also at 320x640), scores right (310/700); header overlaps 3 -> 0; packs + archive at 1280/375/360: 0 overlaps, buttons hide on scroll and come back on home; first round of Ascent and Endless; hub note at both widths; 0 console errors, no horizontal scroll. 6x CPU throttle: new fade work 0.3 ms p95, render 4.5 ms p95. validate.js words 0 errors. No save keys changed.
+- Version: bcc389d.
+
+### Ideas
+- KRILLDIVE: match-test.mjs still lists 5 cross matches ("shrek the thirds" -> Shrek, "epsilons" -> Epsilon S...). The sweep takes ~2 min; a `--shard` option would let it run in parallel.
+- KRILLDIVE: the BALLPARK pill covers the end of a line at the bottom of the results page until you scroll.
