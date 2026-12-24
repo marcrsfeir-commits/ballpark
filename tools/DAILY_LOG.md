@@ -371,3 +371,16 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - KRILLDIVE: match-test.mjs still lists 5 cross matches ("shrek the thirds" -> Shrek, "epsilons" -> Epsilon S...). The sweep takes ~2 min; a `--shard` option would let it run in parallel.
 - KRILLDIVE: the BALLPARK pill covers the end of a line at the bottom of the results page until you scroll.
+
+## 2026-12-24 (Thu) — NAPKIN: the answer is revealed properly + Enter no longer skips it
+- **Bug fixed:** pressing Enter to lock a guess also clicked the Next button that had just been focused, so keyboard players never saw the answer, score or napkin math. The key press is now consumed, and holding Enter doesn't run on.
+- **Reveal:** the answer counts from your guess to the real number (log scale, 0.7-1.4 s) while the Answer line slides away from You; then the ratio pops in, the crowd bars grow and a chime plays (5 chimes, one per accuracy tier). Next works at any time. Reduced motion shows it at once. Mute button next to the back button (`ballpark.napkin.muted`).
+- The question stays on the result screen; the results page shows "You said X · real Y" per question; numbers from a million up read "800 billion" in panels (they used to break mid-number on phones); misses beyond 100x low read "1/400x" instead of "2.5e-3x". Phones now get the question photo too (it was hidden).
+- **Original questions 0-88 read through:** bananas was wrong (its own sum gives ~1 trillion, not 100 billion): now "grown worldwide", 800 billion (135 Mt / 0.17 kg). Google searches 8.5 -> 14 billion a day (Google's 2025 figure, 5 trillion a year). Wembley (three tiers), dairy cow and paper-per-tree notes fixed. This was a sanity check of the sums and my own knowledge, not a source-by-source check.
+- Old rounds keep the answer and points they were scored on (`answerOf()`), with a line saying the answer was updated since.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/nk-reveal.mjs desk|phone, nk-all.mjs <width>, hub-note-nk.mjs): full daily at 1280x860 (Enter) and 375x812 (touch, 6x CPU throttle); skip mid-reveal, held Enter, reduced motion, mute, an old day with changed answers; all 212 questions at 1280/375/320: no clipping, no horizontal scroll, 0 page errors; hub note at both widths. Screenshots looked right after two fixes (numbers breaking, photo over the text). The sounds were not listened to.
+- Version: 39d4246.
+
+### Ideas
+- NAPKIN: "closer than N% of players" is a simulated crowd; the label could say so next to the number. Smartphones, emails and gold are moving targets that could say "as of 2024".
+- Check other games for the same Enter bug (a keydown handler that focuses a new button).
