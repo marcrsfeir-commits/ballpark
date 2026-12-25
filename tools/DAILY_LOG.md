@@ -384,3 +384,17 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - NAPKIN: "closer than N% of players" is a simulated crowd; the label could say so next to the number. Smartphones, emails and gold are moving targets that could say "as of 2024".
 - Check other games for the same Enter bug (a keydown handler that focuses a new button).
+
+## 2026-12-25 (Fri) — GOING ONCE: invented lots removed, 29 checked ones with real photos, a story after every sale
+- **Why:** the 30 lots added on 11-25 and 11-27 had no photos, and many of the sales never happened (Hope Diamond "Sotheby's 1996", Marie Curie's notebooks, the first photograph, the bullet that killed Lincoln, the Christmas Carol manuscript...). All 30 are gone.
+- **29 new lots (81 total):** Apex the Stegosaurus, British Guiana 1c Magenta, Treskilling Yellow, 1933 Double Eagle, Brasher Doubloon, Inverted Jenny, Jumbo Wagner, Bay Psalm Book, Birds of America, Aston Martin DBR1/1, Ferrari 335 S, Archimedes Palimpsest, Bullitt Mustang, Rothschild Fabergé egg, Wittelsbach diamond, Black Strat, Lennon's Rolls-Royce, Mars meteorite NWA 16788, two Van Goghs, three Klimts, Monet, Botticelli, Cézanne, Vermeer, Gospels of Henry the Lion, Rothschild Prayerbook. Photos from Wikimedia Commons, credited. Five coins/stamps/books show a sister copy, and the credit line says so (`s: 1`).
+- Prices checked against each item's Wikipedia article and, for some, a news search. Non-dollar sales use the dollar figure reported at the time.
+- **Story after each sale** (`f`) for all 81 lots. About a third were checked against a source today; the rest are well-known facts from memory.
+- Fixes: holding Enter skipped the result; Basquiat and Magna Carta showed no auction house; the Indiana Jones fedora was sold by Propstore, not Heritage; the wedding cake was in a cake tin; "hammer prices" -> "prices" (they include fees); the tab icon was an emoji. `check-emoji.mjs` now also catches percent-encoded emoji.
+- Saves: best score kept. Lots 0-51 are still remembered by position, later ones by photo name.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/auc-lots.mjs <desk|phone|small> <part> <parts>, auc-end.mjs, hub-note-auc.mjs): full 10-lot game at 1280x860 (Enter, held Enter), 375x812 (touch, 6x CPU throttle) and 320x640; an old save gets the new lots first; all 81 lots at each width have photo, credit, auction house and story; no horizontal scroll, 0 console errors; hub note at both widths.
+- Version: a99e57e.
+
+### Ideas
+- GOING ONCE: about a third of the lots are paintings; mix categories so a game never gets six in a row. More non-art lots: Jaguar D-Type XKD 501, Goldfinger DB5, Winter Egg (Commons search was down today, so no photos found).
+- Photos rejected: "Beau Sancy" on Commons is a zirconia replica; the Van Gogh Sunflowers file is the National Gallery version, not the one sold; the Batmobile photo may be a replica.

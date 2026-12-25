@@ -32,7 +32,8 @@ function walkDir(dir) {
 
 function checkFile(filepath) {
   try {
-    const content = fs.readFileSync(filepath, 'utf8');
+    // percent-encoded emoji (data: URI icons) count too
+    const content = fs.readFileSync(filepath, 'utf8').replace(/%F0%9F%[0-9A-F]{2}%[0-9A-F]{2}/gi, m => decodeURIComponent(m));
     const matches = content.match(EMOJI_PATTERN);
     if (matches) {
       // Build a report with line numbers where emoji appear
