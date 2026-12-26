@@ -69,10 +69,10 @@ function roundsFor(n) {
 }
 
 let day = today, rounds = [], ri = 0, guess = 1, shown = 1, revealed = false, practice = false, endless = false, lives = 0, zoom = 1, ppm = 1, ppmTarget = 1, dragging = null;
-let state = { results: [] };
+let state = { results: [] }, review = false;
 
 function loadDay(n) {
-  day = n; practice = n !== today; endless = false;
+  day = n; practice = n !== today; endless = false; dragging = null;
   rounds = roundsFor(n);
   state = store.get('day:' + n, { results: [] });
   if (practice) state = { results: [] };
@@ -80,17 +80,20 @@ function loadDay(n) {
   $('#archHead').hidden = !practice;
   $('#archHead').textContent = `${BP.dateForDay(n, EPOCH).toISOString().slice(0, 10)} · No. ${n} · PRACTICE ONLY`;
   $('#end').hidden = true;
-  if (state.results.length >= 5) return showEnd();
+  if (state.results.length >= 5) { showRound(4); return showEnd(); }   // already played: results, never a live round
   startRound();
 }
-function startRound() {
-  const R = rounds[ri];
-  revealed = false; zoom = 1;
-  guess = shown = R.start;
-  const ref = byId[R.ref], tgt = byId[R.tgt];
+function nameLines(ref, tgt) {
   const word = o => (o.axis === 'height' ? 'height' : 'length');
   $('#refLine').innerHTML = `Reference: <b>${ref.name}</b> <span>(${word(ref)} to scale · ${ref.detail})</span>`;
   $('#tgtLine').innerHTML = `<b>${tgt.name}</b> <span>(adjust the ${word(tgt)} · ${tgt.detail})</span>`;
+}
+function startRound() {
+  const R = rounds[ri];
+  revealed = review = false; zoom = 1; $('#lock').hidden = false;
+  guess = shown = R.start;
+  const ref = byId[R.ref], tgt = byId[R.tgt];
+  nameLines(ref, tgt);
   $('#fact').textContent = '';
   $('#badge').hidden = true;
   $('#lock').textContent = 'Lock In';
@@ -106,14 +109,23 @@ function layout(tSize) {
   const R = rounds[ri], ref = byId[R.ref], tgt = byId[R.tgt];
   return { ref, tgt, rd: dims(ref, ref.size), td: dims(tgt, tSize) };
 }
-function fitPPM(sizeForFit) {
-  const W = cv.clientWidth, H = cv.clientHeight, { rd, td } = layout(sizeForFit);
-  return Math.min((W - PAD * 3) / (rd.w + td.w), (H - 90) / Math.max(rd.h, td.h));
+// The zoom buttons sit top right and the score badge top left. When a silhouette would reach up behind the
+// buttons the pair moves left of them; after Lock In the top is kept clear for the badge.
+const ZOOM_W = 44, ZOOM_H = 134;
+let side = 0, sideTarget = 0;
+function fitPPM(sizeForFit, edge = 0) {
+  const W = cv.clientWidth - edge, H = cv.clientHeight, { rd, td } = layout(sizeForFit);
+  return Math.min((W - PAD * 3) / (rd.w + td.w), (H - (revealed ? 122 : 90)) / Math.max(rd.h, td.h));
+}
+function underButtons(size, p) {
+  const { rd, td } = layout(size), W = cv.clientWidth, right = (W + (rd.w + td.w) * p + PAD) / 2;
+  return right > W - ZOOM_W - 24 && cv.clientHeight - 46 - td.h * p < ZOOM_H;
 }
 function fit(instant) {
   const s = revealed ? Math.max(guess, byId[rounds[ri].tgt].size) : shown;
-  ppmTarget = fitPPM(s) * zoom;
-  if (instant) ppm = ppmTarget;
+  sideTarget = zoom <= 1 && underButtons(s, fitPPM(s) * zoom) ? ZOOM_W : 0;
+  ppmTarget = fitPPM(s, sideTarget) * zoom;
+  if (instant) { ppm = ppmTarget; side = sideTarget; }
 }
 function resize() {
   const dpr = Math.min(2, devicePixelRatio || 1);
@@ -124,14 +136,15 @@ function resize() {
 addEventListener('resize', resize);
 
 let tgtBox = { x: 0, y: 0, w: 0, h: 0 }, revealAt = 0;
+// (no-break space, so a number never loses its unit at a line end)
 // Real sizes, written the way people say them: 7 mm, 4.3 cm, 75 cm, 1.85 m, 12.3 m, 324 m.
 const trim = (v, n) => String(parseFloat(v.toFixed(n)));
 function fmtSize(m) {
-  if (m < 0.01) return trim(m * 1000, 1) + ' mm';
-  if (m < 1) return (m < 0.1 ? trim(m * 100, 1) : String(Math.round(m * 100))) + ' cm';
-  if (m < 10) return trim(m, 2) + ' m';
-  if (m < 100) return trim(m, 1) + ' m';
-  return Math.round(m) + ' m';
+  if (m < 0.01) return trim(m * 1000, 1) + '\u00a0mm';
+  if (m < 1) return (m < 0.1 ? trim(m * 100, 1) : String(Math.round(m * 100))) + '\u00a0cm';
+  if (m < 10) return trim(m, 2) + '\u00a0m';
+  if (m < 100) return trim(m, 1) + '\u00a0m';
+  return Math.round(m) + '\u00a0m';
 }
 // After Lock In: a measuring bracket along the measured side (height = up the side, length = along the top).
 function bracket(box, o, color, side, alpha) {
@@ -148,7 +161,7 @@ function bracket(box, o, color, side, alpha) {
 function draw() {
   requestAnimationFrame(draw);
   if (!rounds.length) return;
-  if (!dragging) ppm += (ppmTarget - ppm) * 0.18;
+  if (!dragging) { ppm += (ppmTarget - ppm) * 0.18; side += (sideTarget - side) * 0.18; }
   if (revealed) shown += (byId[rounds[ri].tgt].size - shown) * 0.12;
   else shown = guess;
   const W = cv.clientWidth, H = cv.clientHeight, ground = H - 46;
@@ -157,7 +170,7 @@ function draw() {
   g.fillStyle = 'rgba(63,90,160,.12)'; g.fillRect(0, ground + 2, W, H);
   const { ref, tgt, rd, td } = layout(shown);
   const total = (rd.w + td.w) * ppm + PAD;
-  let x = Math.max(PAD, (W - total) / 2);
+  let x = Math.max(PAD, (W - side - total) / 2);
   const put = (o, d, color, alpha = 1) => {
     const img = silhouette(o, color), w = Math.max(1, d.w * ppm), h = Math.max(1, d.h * ppm);
     g.globalAlpha = alpha; g.drawImage(img, x, ground - h, w, h); g.globalAlpha = 1;
@@ -179,7 +192,8 @@ function draw() {
     const outer = Math.min(W - 12 - tgtBox.x, Math.max(tgtBox.w, dims(tgt, guess).w * ppm));
     bracket(tgt.axis === 'height' ? { ...tgtBox, w: outer } : tgtBox, tgt, '#ff5a63', 1, a);
     g.font = '700 10px Consolas, monospace'; g.lineJoin = 'round'; g.textAlign = 'left';
-    const tx = Math.max(4, Math.min(W - 4 - g.measureText(tag).width, x)), ty = Math.max(12, ground - gh - 6);
+    const ty = Math.max(12, ground - gh - 6), edge = ty < ZOOM_H ? ZOOM_W + 4 : 4;   // not under the zoom buttons
+    const tx = Math.max(4, Math.min(W - edge - g.measureText(tag).width, x));
     g.strokeStyle = 'rgba(10,14,28,.85)'; g.lineWidth = 3; g.strokeText(tag, tx, ty);
     g.fillStyle = '#c9cfe0'; g.fillText(tag, tx, ty);
   }
@@ -241,29 +255,35 @@ cv.addEventListener('wheel', e => {
   clearTimeout(cv.wt); cv.wt = setTimeout(fit, 250);
 }, { passive: false });
 addEventListener('keydown', e => {
-  if (!$('#modal').hidden) return;
-  if (e.key === 'Enter') return $('#lock').click();
+  if (!$('#modal').hidden) { if (e.key === 'Escape') $('#modal').hidden = true; return; }
+  if (e.key === 'Enter') {
+    const el = e.target.closest?.('button, a');
+    if (el && el.id !== 'lock') return;                  // a focused button does its own thing
+    e.preventDefault();                                  // or a focused Lock In would fire twice and skip the reveal
+    if (!e.repeat && !$('#lock').hidden) $('#lock').click();
+    return;
+  }
   if (revealed) return;
   if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { guess = clampGuess(guess * 1.04); e.preventDefault(); fit(); }
   if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { guess = clampGuess(guess / 1.04); e.preventDefault(); fit(); }
 });
+// After a mouse or finger press, let go of the button so Enter goes back to meaning Lock In.
+document.addEventListener('click', e => { if (e.detail > 0) e.target.closest('button')?.blur(); });
 $('#zin').onclick = () => { zoom *= 1.5; fit(); };
 $('#zout').onclick = () => { zoom /= 1.5; fit(); };
 $('#fit').onclick = () => { zoom = 1; fit(); };
 
 // ---------- lock / reveal ----------
 $('#lock').onclick = () => {
-  if (!rounds.length) return;
+  if (!rounds.length || review) return;
   if (!revealed) {
     const tgt = byId[rounds[ri].tgt], err = Math.abs(Math.log(guess / tgt.size));
     const pts = Math.round(100 * Math.exp(-2.5 * err));
-    revealed = true; revealAt = performance.now(); zoom = 1; fit(); $('#hint').hidden = true;
-    state.results[ri] = { pts, off: Math.round((guess / tgt.size - 1) * 100), pair: [rounds[ri].ref, rounds[ri].tgt] };
+    dragging = null; revealed = true; revealAt = performance.now(); zoom = 1; fit(); $('#hint').hidden = true;
+    state.results[ri] = { pts, off: Math.round((guess / tgt.size - 1) * 100), pair: [rounds[ri].ref, rounds[ri].tgt], g: guess };
     if (!practice) store.set('day:' + day, state);
     if (endless && pts < ENDLESS_PASS) lives--;
-    $('#badge').innerHTML = `${pts} <small>/ 100</small>`; $('#badge').hidden = false;
-    const off = state.results[ri].off;
-    $('#fact').innerHTML = `${off === 0 ? 'Dead on!' : `You were ${Math.abs(off)}% ${off > 0 ? 'too big' : 'too small'}.`} <span class="real">Real: <b>${fmtSize(tgt.size)}</b> · you said ${fmtSize(guess)}.</span> ${tgt.fact || ''}`;
+    verdict(state.results[ri]);
     $('#scoreLabel').textContent = state.results.reduce((s, x) => s + x.pts, 0);
     $('#lock').textContent = hasNext() ? 'Next Round →' : 'See Results →';
     if (endless) $('#roundLabel').innerHTML = `ROUND ${ri + 1} · ${lives ? HEART.repeat(lives) : 'OUT OF LIVES'}${pts < ENDLESS_PASS ? ' · −1 life (under ' + ENDLESS_PASS + ')' : ''}`;
@@ -271,6 +291,56 @@ $('#lock').onclick = () => {
   } else if (hasNext()) { ri++; if (ri >= rounds.length) rounds.push(endlessRound()); startRound(); }
   else showEnd();
 };
+
+// score badge + "you were 12% too big, real 1.5 m" line
+function verdict(r) {
+  const tgt = byId[r.pair[1]], off = r.off;
+  $('#badge').innerHTML = `${r.pts} <small>/ 100</small>`; $('#badge').hidden = false;
+  $('#fact').innerHTML = `${off === 0 ? 'Dead on!' : `You were ${Math.abs(off)}% ${off > 0 ? 'too big' : 'too small'}.`} <span class="real">Real: <b>${fmtSize(tgt.size)}</b> · you said ${fmtSize(guess)}.</span> ${tgt.fact || ''}`;
+}
+// Put a finished round back on the stage and play its reveal again (from the results list).
+const guessOf = r => r.g ?? byId[r.pair[1]].size * (1 + r.off / 100);   // results saved before 2026-12-26 only have the %
+function showRound(i) {
+  const r = state.results[i], [ref, tgt] = r.pair;
+  ri = i; rounds[i] = { ref, tgt, start: guessOf(r) };
+  review = revealed = true; revealAt = performance.now(); zoom = 1; dragging = null;
+  guess = shown = guessOf(r);
+  nameLines(byId[ref], byId[tgt]);
+  verdict(r);
+  $('#lock').hidden = $('#hint').hidden = true;
+  $('#roundLabel').textContent = endless ? `ROUND ${i + 1}` : `ROUND ${i + 1} / 5${practice ? ' · ARCHIVE' : ''}`;
+  $('#scoreLabel').textContent = state.results.reduce((s, x) => s + x.pts, 0);
+  document.querySelectorAll('.rows .row').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.i) === i)));
+  fit(true);
+}
+// One line per round: the pair drawn at true scale, the real sizes and your miss. Tap to see it on the stage.
+function rowsHtml(from) {
+  return `<div class="rows">${state.results.slice(from).map((r, k) => {
+    const a = byId[r.pair[0]], b = byId[r.pair[1]], i = from + k;
+    return `<button class="row" data-i="${i}" aria-pressed="${i === ri}"><canvas class="mini" aria-hidden="true"></canvas><span class="what"><span><b>${b.name}</b> <i>${fmtSize(b.size)}</i></span><small>${r.off === 0 ? 'dead on' : `you said ${fmtSize(guessOf(r))}, ${Math.abs(r.off)}% too ${r.off > 0 ? 'big' : 'small'}`}</small><small class="next-to">next to ${a.name}, ${fmtSize(a.size)}</small></span><strong class="${r.pts >= 80 ? 'hi' : r.pts >= 50 ? 'mid' : 'lo'}">${r.pts}</strong></button>`;
+  }).join('')}</div>`;
+}
+function wireRows(end) {
+  end.querySelectorAll('.row').forEach(b => {
+    const r = state.results[b.dataset.i], c = b.querySelector('canvas'), W = c.clientWidth, H = c.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    c.width = W * dpr; c.height = H * dpr;
+    const m = c.getContext('2d'); m.scale(dpr, dpr); m.imageSmoothingQuality = 'high';
+    const A = byId[r.pair[0]], B = byId[r.pair[1]], a = dims(A, A.size), t = dims(B, B.size), gap = 5;
+    const p = Math.min((W - gap) / (a.w + t.w), (H - 2) / Math.max(a.h, t.h));
+    let x = (W - gap - (a.w + t.w) * p) / 2;
+    for (const [o, d, col] of [[A, a, BLUE], [B, t, RED]]) {
+      const w = Math.max(1.5, d.w * p), h = Math.max(1.5, d.h * p);
+      m.drawImage(silhouette(o, col), x, H - 1 - h, w, h); x += d.w * p + gap;
+    }
+    m.fillStyle = '#3f5aa0'; m.fillRect(0, H - 1, W, 1);
+    b.onclick = () => { showRound(Number(b.dataset.i)); sfx(520, 0.05); $('.stage-wrap').scrollIntoView({ behavior: CALM ? 'auto' : 'smooth', block: 'nearest' }); };
+  });
+}
+const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function openEnd(end) {
+  review = true; $('#lock').hidden = true;               // the day is over: nothing left to lock in
+  wireRows(end);
+}
 
 const hasNext = () => (endless ? lives > 0 : ri < 4);
 const emo = p => (p >= 80 ? '■' : p >= 50 ? '▣' : '□');   // plain squares, never emoji
@@ -286,12 +356,14 @@ function showEnd() {
   const end = $('#end');
   end.hidden = false;
   end.innerHTML = `<h2>${total} / 500</h2><div>${line} · best ${store.get('best', 0)}</div>
-    <div class="rows">${state.results.map(r => `<div><span>${emo(r.pts)}</span><span>${byId[r.pair[1]].name} vs ${byId[r.pair[0]].name} · ${r.off > 0 ? '+' : ''}${r.off}%</span><b>${r.pts}</b></div>`).join('')}</div>
+    <p class="tip">Drawn to scale. Tap a round to see it again.</p>
+    ${rowsHtml(0)}
     <div class="btns"><button class="primary" id="share">Copy result</button><button id="again">Play Endless</button><button id="arch2">Archive</button><a href="../../index.html">BALLPARK</a></div>`;
   $('#share').onclick = () => navigator.clipboard?.writeText(`To Scale No. ${day}${practice ? ' (practice)' : ''} · ${total}/500\n${line}`).then(() => toast('Copied!'));
   $('#again').onclick = startEndless;
   $('#arch2').onclick = openArchive;
-  end.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  openEnd(end);
+  end.scrollIntoView({ behavior: CALM ? 'auto' : 'smooth', block: 'nearest' });
 }
 
 // ---------- endless: fresh random pairs until you run out of lives ----------
@@ -319,11 +391,13 @@ function showEndlessEnd() {
   const end = $('#end');
   end.hidden = false;
   end.innerHTML = `<h2>${total} pts</h2><div>${n} rounds · best endless ${store.get('bestEndless', 0)}</div>
-    <div class="rows">${state.results.slice(-10).map(r => `<div><span>${emo(r.pts)}</span><span>${byId[r.pair[1]].name} vs ${byId[r.pair[0]].name} · ${r.off > 0 ? '+' : ''}${r.off}%</span><b>${r.pts}</b></div>`).join('')}</div>
+    <p class="tip">${n > 10 ? 'Your last 10, drawn' : 'Drawn'} to scale. Tap a round to see it again.</p>
+    ${rowsHtml(Math.max(0, n - 10))}
     <div class="btns"><button class="primary" id="again">Play again</button><button id="share">Copy result</button><a href="../../index.html">BALLPARK</a></div>`;
   $('#share').onclick = () => navigator.clipboard?.writeText(`To Scale Endless · ${total} pts in ${n} rounds\n${state.results.map(r => emo(r.pts)).join('')}`).then(() => toast('Copied!'));
   $('#again').onclick = startEndless;
-  end.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  openEnd(end);
+  end.scrollIntoView({ behavior: CALM ? 'auto' : 'smooth', block: 'nearest' });
 }
 
 // ---------- archive / help / sound ----------

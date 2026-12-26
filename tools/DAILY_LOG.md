@@ -398,3 +398,19 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - GOING ONCE: about a third of the lots are paintings; mix categories so a game never gets six in a row. More non-art lots: Jaguar D-Type XKD 501, Goldfinger DB5, Winter Egg (Commons search was down today, so no photos found).
 - Photos rejected: "Beau Sancy" on Commons is a zirconia replica; the Van Gogh Sunflowers file is the National Gallery version, not the one sold; the Batmobile photo may be a replica.
+
+## 2026-12-26 (Sat) — TO SCALE: results are a drawn line-up you can replay + two bugs fixed
+- **Results:** every round is now a row with the pair drawn at true scale, the real sizes, what you said and how far off. Tap a row to replay its reveal on the stage. Same for Endless (last 10). Results save the exact guess (`g`); older saves work it out from the saved %.
+- **Bug: Enter skipped the reveal.** After clicking Lock In, Enter fired it twice (key handler + the focused button). Now once, and a held Enter does nothing more. Clicked buttons drop focus, so Enter means Lock In again.
+- **Bug: a finished day could be re-scored.** Reopening it showed "ROUND 1 / 5", score 0 and a live Lock In that overwrote round 5 (18 -> 40 in the test). It now opens on the results with nothing to lock.
+- **Overlaps:** the pair moves left when it would sit under the zoom buttons, and the reveal keeps clear of the score badge (12-10 idea closed). Curated pairs at 375 px, old -> new: buttons before Lock In 11 -> 0, buttons after 10 -> 0, badge 13 -> 0.
+- Five facts corrected: two basketballs do NOT fit through a hoop side by side (48 vs 45.7 cm); A380 wing = about 2 basketball courts, not 3; World Cup trophy, fire engine colour and black cab lines reworded.
+- **Jarful:** a held Enter ran past the answer too; it now waits for a fresh press.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/ts-review.mjs desk|phone|small, ts-clear.mjs <port> <width>, jar-enter.mjs, hub-note-ts2.mjs): 18 checks each at 1280x860, 375x812 and 320x640 (phones by touch at 6x CPU throttle): daily, results, replay, reopen, old save with extreme misses, Endless, archive; 0 console errors, no horizontal scroll; hub note at both widths. Not checked: Jarful's other modes with Enter, screen readers, sound by ear.
+- Test gotcha: puppeteer `touchscreen` drags end in a fling, and Chrome then swallows the next tap. Use CDP `Input.dispatchTouchEvent` with several moves and wait ~400 ms.
+- Version: 4feea10.
+
+### Ideas
+- TO SCALE: on 320 px phones the "next to ..." line wraps to three lines for long names.
+- TO SCALE: the BALLPARK pill covers a results button on phones until you scroll (same as KRILLDIVE).
+- TO SCALE: random rounds 3-5 can repeat objects from the last few days; a "not seen lately" filter would help (needs a cutover day).

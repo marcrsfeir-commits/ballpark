@@ -621,7 +621,7 @@ const chime = pts => { tone(pts >= 70 ? 880 : pts >= 40 ? 660 : 300, 0.25, 'tria
 
 addEventListener('keydown', e => {
   if (e.code === 'Space' && mode === 'fill' && phase === 'pour' && !e.repeat) { setPouring(true); e.preventDefault(); }
-  if (e.key === 'Enter' && !$('#overlay').hidden && $('#next')) { $('#next').click(); e.preventDefault(); }
+  if (e.key === 'Enter' && !$('#overlay').hidden && $('#next')) { e.preventDefault(); if (!e.repeat) $('#next').click(); } // a held Enter must not skip the answer
 });
 addEventListener('keyup', e => { if (e.code === 'Space') setPouring(false); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
