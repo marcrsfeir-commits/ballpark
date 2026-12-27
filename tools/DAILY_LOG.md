@@ -414,3 +414,16 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 - TO SCALE: on 320 px phones the "next to ..." line wraps to three lines for long names.
 - TO SCALE: the BALLPARK pill covers a results button on phones until you scroll (same as KRILLDIVE).
 - TO SCALE: random rounds 3-5 can repeat objects from the last few days; a "not seen lately" filter would help (needs a cutover day).
+
+## 2026-12-27 (Sun) — NEW GAME: CREASE (23 games)
+- `games/crease/` (index.html, style.css, game.js). Original paper folding puzzle: a sheet is folded 1-4 times (straight or diagonal, some folds uneven), punched right through, and you tap every spot where a hole will be once it opens. Then it unfolds step by step under your marks. Score per sheet = found / (found + missed + extra) x 100.
+- Daily = 5 date-seeded sheets, same for everyone: one fold; two folds; a diagonal; three folds; four folds on an 8x8 sheet. Endless = gets harder, three spare sheets, best saved. Fold steps stay as thumbnails above the sheet (tap one to see it large), "Watch again", results rows replay each sheet, keyboard play, mute.
+- Folds only run along cell lines or 45-degree diagonals and punches never touch a crease, so every hole is exactly one cell.
+- Keys `ballpark.crease.daily/stats/endlessBest/muted`; hooks `window.__crease`.
+- Hub: card + drawn icon, "twenty-three" games, 0 / 23, meta description.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/crease.mjs gen|desk|phone|small|land, cr-rm.mjs, cr-mid.mjs, hub-cr.mjs): 2,100 generated sheets, each answer matches a second calculation read off the folded paper, 0 mismatches; a year of dailies generates. Full daily, replay, results, share and a full endless game at 1280x860, 375x812 (touch, 6x CPU throttle, 5 ms frames p95), 320x568 and 812x375; keyboard only and held Enter; reduced motion; past midnight; opens offline; 0 console errors, no horizontal scroll; hub card at both widths. Screenshots looked right after making the "not there" X white (red vanished on coral). Sounds not listened to; difficulty not tried by a person.
+- Version: 6c4caf2.
+
+### Ideas
+- CREASE: a free "cut your own snowflake" mode on the same folding code; punches in shapes (heart, arrow) that flip when unfolded.
+- The BALLPARK pill covers a results button on 320 px phones (CREASE, To Scale, KRILLDIVE): fix once in shared/bp.js.
