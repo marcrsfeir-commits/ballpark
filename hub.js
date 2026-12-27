@@ -168,6 +168,16 @@ const GAMES = [
       <path d="M78 25 V56" stroke="#ffb547" stroke-width="2.4" stroke-dasharray="5 4"/><path d="M72 62 L78 56 L84 62" stroke="#ffb547" stroke-width="2.4" fill="none"/></svg>`,
   },
   {
+    id: 'crease', name: 'CREASE', path: 'games/crease/', insp: 'original folding puzzle',
+    blurb: 'A sheet of paper gets folded, then punched right through. Tap every spot where there will be a hole once it opens out. Five sheets a day, or endless.',
+    bg: 'linear-gradient(165deg,#17635a 0%,#0c3f3a 65%,#062622 100%)', accent: '#ff7a59', onAccent: '#2b0d03', glow: 'rgba(255,122,89,.3)',
+    art: `<svg viewBox="0 0 110 80" aria-hidden="true"><path d="M0 16 H110 M0 40 H110 M0 64 H110 M19 0 V80 M43 0 V80 M67 0 V80 M91 0 V80" stroke="#fff" stroke-width=".7" opacity=".16"/>
+      <rect x="22" y="7" width="66" height="66" fill="none" stroke="#fff8ea" stroke-width="1.2" stroke-dasharray="4 3" opacity=".6"/><path d="M25 10 V76 H91 Z" fill="#062622" opacity=".45"/>
+      <path d="M22 7 V73 H88 Z" fill="#ff7a59"/><path d="M22 7 L88 73 L50 73 L22 45 Z" fill="#fff3dc" stroke="#b98d6a" stroke-width="1"/>
+      <circle cx="40" cy="42" r="5.2" fill="#0c3f3a" stroke="#8d5a42" stroke-width="1"/><circle cx="60" cy="62" r="5.2" fill="#0c3f3a" stroke="#8d5a42" stroke-width="1"/>
+      <g fill="none" stroke="#6bf0a6" stroke-width="1.8"><circle cx="57" cy="25" r="6"/><circle cx="77" cy="45" r="6"/></g></svg>`,
+  },
+  {
     id: 'breach', name: 'BREACH', path: 'games/breach/', insp: 'original 3D armour sandbox',
     blurb: 'Load a real target, from a car door to a tank, with crash-test dummies inside, and fire anything from a dart to a 120 mm rod at any speed. Slow it down a billion times and see what the armour saved them from.',
     bg: 'linear-gradient(160deg,#2b2520 0%,#121418 70%)', accent: '#ff7a1a', onAccent: '#2a1200', glow: 'rgba(255,122,26,.3)',

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f4a45">
+<title>Crease · BALLPARK</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230f4a45'/%3E%3Cpath d='M2 2 H14 L2 14 Z' fill='%23ff7a59'/%3E%3Cpath d='M14 2 V14 H2 Z' fill='%23fff3dc'/%3E%3Ccircle cx='10.6' cy='10.6' r='1.7' fill='%230f4a45'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-bp-pos="bl">
+<div class="app">
+  <header class="bar">
+    <div class="brand"><b>CREASE</b><span id="mode">DAILY</span></div>
+    <div class="pips" id="pips"></div>
+    <button class="icon" id="mute" type="button" aria-label="Mute sound"></button>
+  </header>
+  <div class="ask" id="ask" aria-live="polite">Watch the folds</div>
+  <div class="play">
+    <div class="strip" id="strip" aria-label="Fold steps"></div>
+    <div class="stage" id="stage"><canvas id="c" aria-label="Sheet of paper. Arrow keys move, Space marks a hole, Enter unfolds."></canvas><div class="pop" id="pop" hidden></div></div>
+  </div>
+  <footer class="foot">
+    <div class="msg" id="msg" aria-live="polite"></div>
+    <div class="btns">
+      <button class="btn ghost" id="again" type="button">Watch again</button>
+      <button class="btn" id="act" type="button">Skip</button>
+    </div>
+  </footer>
+</div>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <canvas class="demo" id="demo" aria-hidden="true"></canvas>
+    <h1>CREASE</h1>
+    <p class="lede">A sheet gets folded, then punched right through. <b>Tap every spot where there will be a hole</b> once it opens out again.</p>
+    <div class="stats" id="stats"></div>
+    <button class="btn big" id="playDaily" type="button">Today's five</button>
+    <button class="btn ghost" id="playEndless" type="button">Endless (three spare sheets)</button>
+    <p class="keys">Keyboard: arrows move, Space marks, Enter unfolds.</p>
+  </div>
+</div>
+
+<div class="overlay" id="results" hidden>
+  <div class="card">
+    <div class="kicker" id="rDate"></div>
+    <div class="total" id="rTotal">0</div>
+    <div class="outof" id="rOut">out of 500</div>
+    <div class="verdict" id="rVerdict"></div>
+    <ol class="rows" id="rRows"></ol>
+    <p class="keys" id="rTip">Tap a sheet to watch it open again.</p>
+    <button class="btn big" id="share" type="button">Copy result</button>
+    <button class="btn ghost" id="toEndless" type="button">Play endless</button>
+    <p class="keys" id="nextIn"></p>
+  </div>
+</div>
+<script src="../../shared/bp.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
