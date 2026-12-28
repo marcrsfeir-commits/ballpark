@@ -427,3 +427,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - CREASE: a free "cut your own snowflake" mode on the same folding code; punches in shapes (heart, arrow) that flip when unfolded.
 - The BALLPARK pill covers a results button on 320 px phones (CREASE, To Scale, KRILLDIVE): fix once in shared/bp.js.
+
+## 2026-12-28 (Mon) — ALL GAMES: the BALLPARK pill no longer covers buttons
+- **Bug:** the fixed "BALLPARK" link sat on top of real controls. In Fuse on desktop, clicking the right side of the search box threw you out of the game; same for the bid box in Going Once on a 320 px phone. It also covered buttons in BREACH, the Jarful mode tabs and results rows in To Scale and KRILLDIVE.
+- **Fix (shared/bp.js, all 23 games):** in its home corner (`data-bp-pos`) when that is free. If it would hide something it shrinks to a 34 px arrow; if it would still hide a control it moves to another free corner, or up an edge for a fixed control. It goes home when home is free and never moves while a finger or mouse is on it. Text and wide rows that scroll can still pass under the arrow.
+- SCRATCH had no tab icon (a 404 on every load): added.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr): `bash pill-run.sh <dir>` = all 23 games at 1280x860, 375x812, 320x568, 812x375 (start, first buttons, scrolled to the end): screens with a covered control 9 -> 0, 0 console errors, no horizontal scroll. 5 screens still have the arrow over some text (BREACH x2, Odd Hue, Going Once, Trolley; 320 px or sideways phones). `pill-do.mjs` = old vs new clicks on Fuse and Going Once. `node --import ./pill-hook.mjs <test>` adds the pill check to any test: CREASE, To Scale, KRILLDIVE dailies and Napkin still pass on phones. Cost at 6x CPU throttle 2-6 ms per check, about one a second (a first version took 293 ms on Been There).
+- Not checked: a real phone; canvas-drawn buttons are invisible to the check (it stays home there).
+
+### Ideas
+- BREACH on 320 px: the arrow lands on the logo, because every other corner is a control. A small gap in its header would fix it.
+- KRILLDIVE New Year chapter via `dailyDays` (31 Dec / 1 Jan).
