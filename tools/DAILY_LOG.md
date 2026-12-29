@@ -438,3 +438,14 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - BREACH on 320 px: the arrow lands on the logo, because every other corner is a control. A small gap in its header would fix it.
 - KRILLDIVE New Year chapter via `dailyDays` (31 Dec / 1 Jan).
+
+## 2026-12-29 (Tue) — KRILLDIVE: deep-dive freeze fixed + New Year pack and Dailies (49 packs)
+- **Bug (live 23-29 Dec, caused by the 12-23 readability pass):** the game froze as soon as the Titanic wreck (3,800 m) came near the screen, so from about 3,300 m down. Every dive scoring above ~330 and every Ascent (it climbs through that depth) hung for good. `ocean.js` used the per-creature fade `f` outside its loop: ReferenceError, and the frame loop died. Fixed, and `frame()` in app.js now schedules the next frame first, so a drawing error cannot stop the game.
+- **Why it was missed:** the 12-23 test Dailies stopped at 3,100 m. New `%TEMP%/bp-pptr/kd-deep.mjs <desk|phone|small> <max|ascent|sweep>` covers all depths: run it after any change to ocean.js.
+- **New pack `newyear`** (2 chapters, 14 prompts, 2,529 answers): fireworks, "Happy New Year" in other languages, ways to tell the time, countries where New Year comes before the UK, resolutions, things that sparkle, songs with "night" / words starting with "new", months from any calendar, things in a gym, things you can break, breakfast, films with a number, people born in January. `dailyDays`: 31 Dec = CH 1, 1 Jan = CH 2. Emblem in sprites.js (clock and fireworks). Facts are from my own knowledge, not source-checked.
+- Verified: validate.js 0 errors; all 3,797 answers and aliases match themselves; ~190 typical and wrong inputs read through. Puppeteer, SW bypassed: both Dailies to the results at 1280x860 and 375x812 (1 Jan also 320x640), 30 Dec and 2 Jan = normal Daily; CH 1 from the packs page; full 7,000 m dive (desktop, phone at 6x CPU throttle), full Ascent (desktop, 320 px), a draw every 20 m from -200 to 7,300 m: 0 errors, no horizontal scroll; hub note at both widths. No save keys changed.
+- Version: a9fc56c.
+
+### Ideas
+- KRILLDIVE: space-16 reads "Name a named feature on the Moon or Mars".
+- KRILLDIVE home on phones: "HOW TO PLAY" and "DIVE #108" are faint on the water.

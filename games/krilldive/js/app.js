@@ -81,12 +81,12 @@ checkJudge();
 // ---------------------------------------------------------------- loop
 let last = performance.now();
 function frame(now) {
+  requestAnimationFrame(frame);        // first, so an error while drawing can never freeze the game
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   tick(dt);
   ocean.update(dt);
   ocean.render();
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 

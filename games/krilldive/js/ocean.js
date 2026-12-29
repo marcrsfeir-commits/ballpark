@@ -401,9 +401,9 @@ export class Ocean {
     // the Titanic wreck, resting at 3,800 m
     if (top < 3850 && bot > 3700) {
       const img = S.titanic();
-      g.globalAlpha = (0.9) * f;
+      g.globalAlpha = 0.9;
       g.drawImage(img, Math.round(this.W * 0.08), Math.round(this.y(3800) - 120), img.width * 3, img.height * 3);
-      g.globalAlpha = (1) * f;
+      g.globalAlpha = 1;
     }
   }
 

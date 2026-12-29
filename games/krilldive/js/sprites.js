@@ -666,6 +666,25 @@ export function packArt(id) {
         for (const [x, y] of [[3, 5], [25, 4], [27, 13], [2, 14], [7, 2], [22, 9]]) px(g, x, y, '#ffffff');
         break;
       }
+      case 'newyear': { // clock one tick from midnight under two fireworks
+        for (const [cx, cy, r, c, c2] of [[6, 7, 5, '#ff5a8f', '#ffc2d6'], [24, 6, 5, '#5fd0ff', '#d3f3ff']]) {
+          for (let k = 0; k < 8; k++) {
+            const dx = Math.cos(k * Math.PI / 4), dy = Math.sin(k * Math.PI / 4);
+            pline(g, Math.round(cx + dx * 2), Math.round(cy + dy * 2), Math.round(cx + dx * r), Math.round(cy + dy * r), c);
+            px(g, Math.round(cx + dx * r), Math.round(cy + dy * r), c2);
+          }
+          px(g, cx, cy, '#ffffff');
+        }
+        snap(g, w, h);
+        g.fillStyle = '#d99a1c'; ell(g, 15, 17, 9.5, 9.5);
+        snap(g, w, h);
+        g.fillStyle = '#fff6dc'; ell(g, 15, 17, 7.5, 7.5);
+        snap(g, w, h);
+        for (const [x, y] of [[15, 10], [22, 17], [15, 24], [8, 17]]) px(g, x, y, '#8a5a10');
+        pline(g, 15, 17, 15, 12, '#2a2340'); pline(g, 15, 17, 13, 11, '#d8343f'); px(g, 15, 17, '#2a2340');
+        for (const [x, y] of [[2, 15], [28, 14], [15, 3], [3, 24], [27, 24], [12, 1]]) px(g, x, y, '#ffe066');
+        break;
+      }
       case 'potter': { // pointed wizard hat with a gold band, stars and a wand spark
         g.fillStyle = '#4b2a7a'; poly(g, [8, 20, 13, 9, 15, 4, 19, 2, 23, 3, 18, 5, 17, 10, 20, 20]);
         g.fillStyle = '#4b2a7a'; ell(g, 14, 21, 12, 3);
