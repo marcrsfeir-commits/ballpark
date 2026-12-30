@@ -40,7 +40,8 @@ const ZONES = [
   { name: 'ULTRAVIOLET',  tile: '#a45cff', sky: ['#05010f', '#26105a', '#c45cff'], fog: '#33166a', ridge: '#0e0424', rim: '#d0a3ff' },
 ];
 const ZONE_ROWS = 280; // ~600 m per zone
-const zoneOf = i => Math.floor(Math.max(0, i) / ZONE_ROWS) % ZONES.length;
+let zoneShift = 0;     // the Daily Hill starts in a different zone each day, so every day has its own look
+const zoneOf = i => (Math.floor(Math.max(0, i) / ZONE_ROWS) + zoneShift) % ZONES.length;
 
 // ---------- save data ----------
 const save = {
@@ -75,6 +76,7 @@ const ICON = {
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-3 3.2-3 13.8 0 17M12 3.5c3 3.2 3 13.8 0 17"/>',
   ice: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"/>',
   check: '<circle cx="12" cy="12" r="8.5"/><path d="m8 12.3 2.8 2.8L16.3 9.4"/>',
+  flag: '<path d="M6 21V4"/><path d="M6 4.5h12l-3 4 3 4H6z" fill="currentColor" stroke-linejoin="round"/>',
   up: '<path d="M12 20V5M6 10.5 12 4.5l6 6"/>',
 };
 const icon = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${ICON[name]}</svg>`;
@@ -352,14 +354,14 @@ function decoFor(r) {
     return { items, foot };
   }
   if (gen.i % 4) return null;
-  const roll = Math.random(), sd = Math.random() < 0.5 ? -1 : 1;
+  const roll = rand(), sd = rand() < 0.5 ? -1 : 1;
   if (roll < 0.34) {
     // a tower or two: stacked setbacks, a glowing ledge at each step, an antenna with a red beacon
-    for (const side of Math.random() < 0.35 ? [-1, 1] : [sd]) {
+    for (const side of rand() < 0.35 ? [-1, 1] : [sd]) {
       const off = HALF + rnd(12, 40), p = at(side * off);
       let w = rnd(3, 7), dd = w * rnd(0.7, 1.25), yb = p.y - DEPTH;
-      const top = p.y + rnd(6, 26) + off * 0.35, n = 1 + Math.floor(Math.random() * 3);
-      const ry = yaw + (Math.random() < 0.3 ? Math.PI / 4 : 0);
+      const top = p.y + rnd(6, 26) + off * 0.35, n = 1 + Math.floor(rand() * 3);
+      const ry = yaw + (rand() < 0.3 ? Math.PI / 4 : 0);
       for (let k = 0; k < n; k++) {
         const yt = k === n - 1 ? top : yb + (top - yb) * rnd(0.72, 0.85);
         put('tower', p.x, (yb + yt) / 2, p.z, w, yt - yb, dd, 'tile', ry);
@@ -377,7 +379,7 @@ function decoFor(r) {
     const yt = p.y + rnd(-2.2, 0.8);
     put('island', p.x, yt, p.z, rI, rI * 1.9, rI, null, rnd(0, 6.3));
     put('rim', p.x, yt + 0.02, p.z, rI * 0.98, rI, rI * 0.98, 'tile');
-    const np = 1 + Math.floor(Math.random() * 3);
+    const np = 1 + Math.floor(rand() * 3);
     for (let k = 0; k < np; k++) {
       const a = rnd(0, 6.3), rr = k ? rnd(0.3, 0.6) * rI : rnd(0, 0.3) * rI, sc = rnd(0.7, 1.1);
       const ry = rnd(0, 6.3);
@@ -394,7 +396,7 @@ function decoFor(r) {
     // a slim pylon with level rings
     const off = HALF + rnd(2.2, 10), w = rnd(0.6, 1.4), p = at(sd * off), top = rnd(-2, 10) + off * 0.25, h = top + DEPTH;
     put('pylon', p.x, p.y + top - h / 2, p.z, w, h, w);
-    const nr = 1 + Math.floor(Math.random() * 3);
+    const nr = 1 + Math.floor(rand() * 3);
     for (let k = 0; k < nr; k++) put('trim', p.x, p.y + top - 0.15 - k * 3.2, p.z, w + 0.35, 0.16, w + 0.35, 'tile');
     foot.push({ x: p.x, z: p.z, r: w * 0.8, y0: p.y - DEPTH, y1: p.y + top });
   }
@@ -530,7 +532,8 @@ const speedLines = (() => {
 })();
 
 // best-distance gate: a gold finish line, two posts and a "BEST 1,234 m" banner standing across the track where your
-// best run ended. Rolling through it is a NEW BEST moment. Built once, moved into place when its row is generated.
+// best run ended. Rolling through it is a NEW BEST moment. The Daily Hill also has medal gates. One gate is built once and
+// moved to the next stop on the list when that row is generated.
 const bestGate = (() => {
   const g = new THREE.Group(); g.visible = false;
   const gold = 0xffd166;
@@ -546,23 +549,29 @@ const bestGate = (() => {
   g.add(banner, line, ...posts);
   g.renderOrder = 2;
   scene.add(g);
-  function label(m) {
+  function label({ m, name, color }) {
     const c = cv.getContext('2d'), w = cv.width, h = cv.height;
     c.clearRect(0, 0, w, h);
-    c.fillStyle = 'rgba(26,8,40,0.82)'; c.strokeStyle = '#ffd166'; c.lineWidth = 10;
+    c.fillStyle = 'rgba(26,8,40,0.82)'; c.strokeStyle = color; c.lineWidth = 10;
     c.beginPath(); c.roundRect(8, 8, w - 16, h - 16, 34); c.fill(); c.stroke();
-    c.fillStyle = '#ffd166'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = color; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.font = '900 100px "Segoe UI", system-ui, sans-serif';
-    c.fillText(`BEST  ${fmtN(m)} m`, w / 2, h / 2 + 4, w - 80);
+    c.fillText(`${name}  ${fmtN(m)} m`, w / 2, h / 2 + 4, w - 80);
     tex.needsUpdate = true;
+    postMat.color.set(color); line.material.color.set(color);
   }
   const at = new THREE.Vector3(), aim = new THREE.Vector3();
   return {
-    group: g, target: 0, placed: false, passed: false, ci: -1,
-    reset(start, best) {
-      this.target = best >= 100 ? start + best : 0; this.placed = false; this.passed = false; this.ci = -1; g.visible = false;
-      if (this.target) label(best);
+    group: g, target: 0, placed: false, passed: false, ci: -1, stop: null, stops: [], start: 0,
+    // stops: [{ m, name, color, best? }], nearest first
+    reset(start, stops) { this.start = start; this.stops = stops; this.next(); },
+    next() {
+      this.stop = this.stops.shift() || null;
+      this.target = this.stop ? this.start + this.stop.m : 0; this.placed = false; this.passed = false; this.ci = -1; g.visible = false;
+      if (this.stop) label(this.stop);
     },
+    // the next stop still in front of the ball
+    ahead() { return this.passed ? this.stops[0] : this.stop; },
     // called every frame while playing: drop the gate onto its row once that row exists, hide it once well behind
     update(ballCi) {
       if (!this.target) return;
@@ -573,20 +582,85 @@ const bestGate = (() => {
         g.position.copy(at); g.up.copy(r.U); g.lookAt(aim.copy(at).sub(r.F));
         for (const p of posts) p.visible = !r.tunnel;
         this.placed = true; this.ci = ci; g.visible = true;
-      } else if (g.visible && ballCi > this.ci + 8) g.visible = false;
+      } else if (ballCi > this.ci + 8) this.next();
     },
-    flash() { line.material.opacity = 1; postMat.color.set(0xffffff); setTimeout(() => postMat.color.set(gold), 260); },
+    flash() { line.material.opacity = 1; postMat.color.set(0xffffff); const c = this.stop.color; setTimeout(() => { if (this.stop?.color === c) postMat.color.set(c); }, 260); },
   };
 })();
+// ---------- Daily Hill ----------
+// One seeded track a day, the same for everyone. As many tries as you like, the longest roll counts. The best run is kept as
+// a ghost ball that rolls GHOST_LEAD seconds in front of you, so it shows the line that worked instead of covering your ball.
+const MEDALS = [
+  { id: 'bronze', name: 'BRONZE', m: 400, color: '#e8935a', gems: 15 },
+  { id: 'silver', name: 'SILVER', m: 1000, color: '#d5e3f5', gems: 40 },
+  { id: 'gold', name: 'GOLD', m: 2000, color: '#ffd166', gems: 100 },
+];
+const medalFor = dist => MEDALS.filter(m => dist >= m.m).length;   // 0 = none .. 3 = gold
+const today = () => (window.Ballpark ? Ballpark.today() : new Date().toISOString().slice(0, 10));
+const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+const dayZone = d => Math.floor(Date.parse(d + 'T12:00:00Z') / 864e5) % ZONES.length;
+const blankDaily = date => ({ date, dist: 0, score: 0, tries: 0, medal: 0, ghost: [] });
+const dailyOf = date => { const d = store.get('daily', null); return d && d.date === date ? { ...blankDaily(date), ...d } : blankDaily(date); };
+let daily = null;                                   // the day's record while a Daily Hill is loaded, null on a free roll
+const GHOST_LEAD = 0.5, GHOST_DT = 1 / 12, GHOST_MAX = 12 * 360 * 3;   // six minutes of samples is ~60 KB
+const ghost = (() => {
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { k: { value: 0 }, col: { value: new THREE.Color('#60f0ff') } },
+    vertexShader: 'varying vec3 n, v; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); n = normalize(normalMatrix * normal); v = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
+    fragmentShader: 'uniform float k; uniform vec3 col; varying vec3 n, v; void main() { float f = pow(1.0 - abs(dot(normalize(n), normalize(v))), 1.6); gl_FragColor = vec4(col * (0.16 + 0.95 * f) * k, 1.0); }',
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 24), mat);
+  mesh.visible = false; scene.add(mesh);
+  let path = [], done = false;
+  const p0 = new THREE.Vector3(), p1 = new THREE.Vector3();
+  // samples are [metres down the track, sideways, height] in cm, measured in the frame of the row they fall in
+  const at = (k, out) => {
+    const d = path[k * 3] / 100, ci = Math.floor(d / L), r = row(ci);
+    return r ? worldAt(r, d - ci * L, path[k * 3 + 1] / 100, path[k * 3 + 2] / 100, out) : null;
+  };
+  return {
+    mesh, get path() { return path; },
+    load(p) { path = Array.isArray(p) ? p : []; done = path.length < 6; mesh.visible = false; },
+    update(t) {
+      if (done) return;
+      const f = (t + GHOST_LEAD) / GHOST_DT, k = Math.floor(f), last = path.length / 3 - 1;
+      if (k >= last) {                                // it ended here: a puff where the best run stopped
+        done = true; mesh.visible = false;
+        if (at(last, p0)) burst(p0, 26, '#60f0ff', 7, 4, 0.9, 1.1);
+        return;
+      }
+      mesh.visible = !!(at(k, p0) && at(k + 1, p1));
+      if (!mesh.visible) return;
+      mesh.position.copy(p0).lerp(p1, f - k);
+      mat.uniforms.k.value = Math.min(1, t / 0.6);
+    },
+  };
+})();
+function sampleGhost() {
+  const r = row(b.ci), g = run.ghost;
+  if (!r || g.length >= GHOST_MAX) return;
+  local(r, b.p, lc2);
+  g.push(Math.round((b.ci * L + Math.max(0, Math.min(L - 0.01, lc2.s))) * 100), Math.round(lc2.u * 100), Math.round(lc2.h * 100));
+}
+function gateStops() {
+  if (!daily) return save.bestDist >= 100 ? [{ m: save.bestDist, name: 'BEST', color: '#ffd166', best: true }] : [];
+  const stops = MEDALS.filter(m => m.m > daily.dist + 40);       // (a medal gate right behind the best gate would be clutter)
+  if (daily.dist >= 100) stops.unshift({ m: daily.dist, name: 'BEST TODAY', color: '#60f0ff', best: true });
+  return stops;
+}
 function fmtN(n) { return Math.round(n).toLocaleString(); }
 
 // ---------- track generation ----------
 let rows, gen;
 const row = i => rows[i];
-const rnd = (a, b) => a + Math.random() * (b - a);
+// the generator draws from `rand`. Free rolls use Math.random; the Daily Hill swaps in two seeded streams while a stretch is
+// being built (one for the track, one for the scenery, so new scenery can never change a day's track)
+let rand = Math.random, dailyRng = null, decoRng = null;
+const rnd = (a, b) => a + rand() * (b - a);
 const irnd = (a, b) => Math.floor(rnd(a, b + 1));
 const clampLane = l => Math.max(0, Math.min(LANES - 1, l));
-const sgn = () => (Math.random() < 0.5 ? -1 : 1);
+const sgn = () => (rand() < 0.5 ? -1 : 1);
 const Yv = new THREE.Vector3(0, 1, 0);
 const difficulty = i => Math.min(1, (i * L) / DIFF_DIST);
 // slope steepness at row i sets the cruising speed: ~68 km/h at the top, building gently to ~120 km/h at 4.5 km
@@ -647,7 +721,10 @@ function pushRow(floor, extra = {}) {
     r.gems.push({ pos: worldAt(r, L / 2, laneU(gl), 0.85), taken: false });
     gen.gemLeft--;
   }
+  const trackRand = rand;
+  if (decoRng) rand = decoRng;
   r.deco = decoFor(r);
+  rand = trackRand;
   rows[gen.i++] = r;
   gen.O.addScaledVector(fr.F, L);
   stepAngles();
@@ -655,27 +732,27 @@ function pushRow(floor, extra = {}) {
 }
 function walkSafe(p) {
   const old = gen.safe;
-  if (Math.random() < p) gen.safe = clampLane(gen.safe + sgn());
+  if (rand() < p) gen.safe = clampLane(gen.safe + sgn());
   return [old, gen.safe];
 }
 const FULL = () => [1, 1, 1];
 
 function pickBend(d) {
   // curves get gentler per metre as speed rises, so they turn about as fast per second as they did at ~110 km/h
-  gen.tYaw = Math.random() < 0.22 + 0.45 * d ? sgn() * rnd(0.5, 1.1 + 1.7 * d) * Math.min(1, 31 / vTermAt(gen.i)) * deg : 0;
-  gen.tBank = Math.random() < 0.22 + 0.45 * d ? sgn() * rnd(4, 7 + 13 * d) * deg : 0;
+  gen.tYaw = rand() < 0.22 + 0.45 * d ? sgn() * rnd(0.5, 1.1 + 1.7 * d) * Math.min(1, 31 / vTermAt(gen.i)) * deg : 0;
+  gen.tBank = rand() < 0.22 + 0.45 * d ? sgn() * rnd(4, 7 + 13 * d) * deg : 0;
   // usually the track leans into a curve (kinder); later on it sometimes leans the wrong way
-  if (gen.tYaw && gen.tBank && Math.random() > d * 0.6) gen.tBank = -Math.abs(gen.tBank) * Math.sign(gen.tYaw);
+  if (gen.tYaw && gen.tBank && rand() > d * 0.6) gen.tBank = -Math.abs(gen.tBank) * Math.sign(gen.tYaw);
   gen.tPitch = basePitch(gen.i); gen.pitchStep = 2.5 * deg;
 }
 function segPlain(n) {
-  for (let k = 0; k < n; k++) { if (Math.random() < 0.1) walkSafe(1); pushRow(FULL(), { gemLane: gen.safe }); }
+  for (let k = 0; k < n; k++) { if (rand() < 0.1) walkSafe(1); pushRow(FULL(), { gemLane: gen.safe }); }
 }
 function segHoles(n, d) {
   const pHole = 0.22 + 0.3 * d, pShift = shiftP(0.42 - 0.12 * d);
   for (let k = 0; k < n; k++) {
     const [a, b2] = walkSafe(pShift);
-    const fl = [0, 1, 2].map(l => (l === a || l === b2 || Math.random() > pHole) ? 1 : (d > 0.15 && Math.random() < 0.4 ? 2 : 0));
+    const fl = [0, 1, 2].map(l => (l === a || l === b2 || rand() > pHole) ? 1 : (d > 0.15 && rand() < 0.4 ? 2 : 0));
     pushRow(fl, { gemLane: b2 });
   }
 }
@@ -685,7 +762,7 @@ function segBlocks(n, d) {
     if (k % every) { pushRow(FULL(), { gemLane: gen.safe }); continue; }
     const [a, b2] = walkSafe(0.35 + 0.15 * d);
     const blocks = [];
-    for (let l = 0; l < LANES; l++) if (l !== a && l !== b2 && Math.random() < pOb) blocks.push({ s: L / 2, u: laneU(l), lane: l });
+    for (let l = 0; l < LANES; l++) if (l !== a && l !== b2 && rand() < pOb) blocks.push({ s: L / 2, u: laneU(l), lane: l });
     pushRow(FULL(), { blocks, gemLane: b2 });
   }
 }
@@ -703,7 +780,7 @@ function segMovers(n, d) {
   }
 }
 function segNarrow(n, d) {
-  const width = d < 0.5 ? 2 : (Math.random() < 0.5 ? 1 : 2);
+  const width = d < 0.5 ? 2 : (rand() < 0.5 ? 1 : 2);
   for (let k = 0; k < n; k++) {
     const [a, b2] = walkSafe(shiftP(width === 1 ? 0.5 : 0.36));
     const fl = [0, 0, 0];
@@ -718,8 +795,8 @@ function segTunnel(n, d) {
   const blockEvery = rowsFor(0.3, 4);
   for (let k = 0; k < n; k++) {
     const edge = k === 0 || k === n - 1;
-    if (Math.random() < 0.25) slantL = Math.random() < pSlant;
-    if (Math.random() < 0.25) slantR = Math.random() < pSlant;
+    if (rand() < 0.25) slantL = rand() < pSlant;
+    if (rand() < 0.25) slantR = rand() < pSlant;
     const wallKill = !edge && (k + ph) % 5 < lace;        // walls laced with red panels
     const kill = [slantR && !edge, wallKill, wallKill && d > 0.4, false, wallKill && d > 0.4, wallKill, slantL && !edge];
     const blocks = [];
@@ -771,7 +848,7 @@ function segRamp(n, d) {
 }
 function nextSegment() {
   const p = gen.i * L, d = difficulty(gen.i);
-  gen.gemLeft = Math.random() < 0.6 ? irnd(4, 8) : 0;
+  gen.gemLeft = rand() < 0.6 ? irnd(4, 8) : 0;
   gen.seg++;                      // each section of track is one "floor" (points when you roll onto the next one)
   if (gen.i < 24) { gen.tPitch = basePitch(0); gen.kind = 'start'; return segPlain(24 - gen.i); }
   pickBend(d);
@@ -780,14 +857,16 @@ function nextSegment() {
   const opts = p < 260
     ? [[segHoles, 0.32], [segBlocks, 0.32], [segMovers, 0.18], [segRamp, 0.18]]
     : [[segHoles, 0.16], [segBlocks, 0.16], [segMovers, 0.15], [segTunnel, 0.17], [segNarrow, 0.12], [segRamp, 0.15], [segDrop, 0.09]];
-  const pick = Math.random();
+  const pick = rand();
   let acc = 0;
   const n = irnd(8, 14 + Math.round(10 * d));
   for (const [fn, w] of opts) { acc += w; if (pick <= acc) gen.kind = fn.name; if (pick <= acc) return fn === segTunnel ? fn(n + 6, d) : fn(n, d); }
   segHoles(n, d);
 }
 function ensureTrack(ci) {
+  rand = dailyRng || Math.random;
   while (gen.i < ci + AHEAD + 10) nextSegment();
+  rand = Math.random;
   for (const k in rows) if (+k < ci - BEHIND - 4) delete rows[k];
 }
 
@@ -957,7 +1036,7 @@ function setQuality(q, announce) {
 // ---------- UI ----------
 const $ = id => document.getElementById(id);
 const ui = {
-  hud: $('hud'), score: $('score'), dist: $('dist'), gems: $('runGems'), speed: $('speed'), mult: $('mult'), pops: $('pops'), toast: $('toast'),
+  hud: $('hud'), score: $('score'), dist: $('dist'), togo: $('togo'), gems: $('runGems'), speed: $('speed'), mult: $('mult'), pops: $('pops'), toast: $('toast'),
   start: $('start'), over: $('over'), paused: $('paused'), shop: $('shop'), goals: $('goals'), pauseBtn: $('pauseBtn'),
 };
 const fmt = n => Math.round(n).toLocaleString();
@@ -978,9 +1057,15 @@ function refreshMenu() {
   $('goalCount').textContent = `${done}/${GOALS.length}`;
   $('bestStart').textContent = save.bestScore ? `BEST ${fmt(save.bestScore)} PTS · ${fmt(save.bestDist)} m` : '';
   $('qualityLabel').textContent = Qs.label;
+  const d = dailyOf(today());
+  $('dailyDate').textContent = dayLabel(d.date);
+  $('dailySub').textContent = d.tries ? `Best ${fmt(d.dist)} m · ${d.tries} ${d.tries === 1 ? 'try' : 'tries'}` : 'One track a day, same for everyone';
+  $('dailyMedals').innerHTML = MEDALS.map((m, i) => `<i class="${m.id}${d.medal > i ? ' won' : ''}"></i>`).join('');
 }
+const medalRow = d => MEDALS.map((m, i) => `<span class="medal ${m.id}${d.medal > i ? ' won' : ''}"><i></i>${fmt(m.m)} m</span>`).join('');
 function showPanel(which) {
   for (const k of ['start', 'over', 'paused', 'shop', 'goals']) ui[k].hidden = k !== which;
+  if (which) ui[which].scrollTop = 0;
 }
 
 let toastTimer = 0;
@@ -1003,8 +1088,12 @@ function popAt(text, cls, wx, wy, wz) {
 }
 
 // ---------- run lifecycle ----------
-function resetWorld() {
+function resetWorld(date) {
   rows = {}; simT = 0;
+  daily = date ? dailyOf(date) : null;
+  dailyRng = date ? Ballpark.rng('downhill:hill:' + date) : null;
+  decoRng = date ? Ballpark.rng('downhill:deco:' + date) : null;
+  zoneShift = date ? dayZone(date) : 0;
   gen = { i: 0, O: new THREE.Vector3(), yaw: 0, yawRate: 0, tYaw: 0, pitch: basePitch(0), tPitch: basePitch(0), pitchStep: 2.5 * deg, bank: 0, tBank: 0, safe: 1, gemLeft: 0, seg: 0 };
   drawnFrom = -1;
   ensureTrack(3);
@@ -1016,10 +1105,11 @@ function resetWorld() {
   startS = progress();
   camF.copy(r.F); camU.copy(Yv);
   ball.visible = true; parts.length = 0; trail.hist.length = 0;
-  run = { bonus: 0, gems: 0, close: 0, maxAir: 0, combo: 0, comboT: 0, passed: new Set(), maxZone: 0, seg: null, floors: 0 };
+  run = { bonus: 0, gems: 0, close: 0, maxAir: 0, combo: 0, comboT: 0, passed: new Set(), maxZone: 0, seg: null, floors: 0, ghost: [] };
   nextMilestone = 500;
-  bestGate.reset(startS, save.bestDist);
-  applyZone(0, true);
+  bestGate.reset(startS, gateStops());
+  ghost.load(daily?.ghost);
+  applyZone(zoneOf(0), true);
   placeCamera(true);
   drawTrack(b.ci);
 }
@@ -1046,21 +1136,24 @@ function applyZone(z, silent) {
   if (silent) blendZone(1);
   if (!silent) { toast(Z.name, `ZONE ${Math.floor(b.ci / ZONE_ROWS) + 1}`); sfx.ding(); }
 }
-function startRun() {
+function startRun(kind = 'free') {
   audioInit();
   if (ac && ac.state === 'suspended') ac.resume();
-  resetWorld();
+  resetWorld(kind === 'daily' ? today() : null);
   state = 'play';
   showPanel(null);
   ui.hud.hidden = false; ui.pauseBtn.hidden = false;
   clock = performance.now();
   perf.t = 0; perf.n = 0;
+  if (daily) toast('DAILY HILL', `${dayLabel(daily.date)} · ${daily.dist ? 'CHASE YOUR GHOST' : ZONES[zoneShift].name}`);
 }
+const again = () => startRun(daily ? 'daily' : 'free');
 const mult = () => 1 + Math.min(4, Math.floor(run.combo / 4));
 function addCombo() { run.combo++; run.comboT = 2.6; }
 
 function endRun(kind) {
   if (state !== 'play') return;
+  ghost.mesh.visible = false;
   lastDeath = { kind, seg: row(b.ci)?.kind, at: Math.round(progress()), speed: +b.v.length().toFixed(1) };
   state = 'dying'; dieT = 0;
   if (rollGain) rollGain.gain.value = 0;
@@ -1080,9 +1173,13 @@ function endRun(kind) {
   s.runs++; s.totalDist += dist; s.totalGems += run.gems;
   s.maxRunGems = Math.max(s.maxRunGems, run.gems); s.maxAir = Math.max(s.maxAir, run.maxAir); s.maxClose = Math.max(s.maxClose, run.close);
   s.maxZone = Math.max(s.maxZone, run.maxZone);
-  const newBest = score > save.bestScore;
-  save.bestScore = Math.max(save.bestScore, score); save.bestDist = Math.max(save.bestDist, dist);
-  s.bestScore = save.bestScore; s.bestDist = save.bestDist;
+  // the Daily Hill can be learned by heart, so it never sets the free-roll records (it still counts for goals, XP and gems)
+  let newBest = false;
+  if (!daily) {
+    newBest = score > save.bestScore;
+    save.bestScore = Math.max(save.bestScore, score); save.bestDist = Math.max(save.bestDist, dist);
+  }
+  s.bestScore = Math.max(save.bestScore, score); s.bestDist = Math.max(save.bestDist, dist);
   save.wallet += run.gems;
   save.xp += score;
   const lv = levelInfo(save.xp).lv;
@@ -1097,26 +1194,47 @@ function endRun(kind) {
   for (const g of GOALS) {
     if (!save.goals[g.id] && g.val(s) >= g.target) { save.goals[g.id] = Date.now(); save.wallet += g.reward; notes.push(`${icon('trophy')}${g.text} · +${g.reward} gems`); }
   }
+  if (daily) {
+    sampleGhost();
+    daily.tries++;
+    newBest = dist > daily.dist;
+    if (newBest) { daily.dist = dist; daily.ghost = run.ghost; }
+    daily.score = Math.max(daily.score, score);
+    const md = medalFor(daily.dist);
+    if (md > daily.medal) {
+      const won = MEDALS.slice(daily.medal, md), gems = won.reduce((a, m) => a + m.gems, 0);
+      save.wallet += gems; daily.medal = md;
+      notes.push(`${icon('flag')}${MEDALS[md - 1].name} MEDAL · +${gems} gems`);
+    }
+    const kept = store.get('daily', null);
+    if (!kept || kept.date <= daily.date) store.set('daily', daily);
+  }
   persist();
 
-  const t = window.Ballpark ? Ballpark.today() : '';
+  const t = today();
   const tb = store.get('today', { date: '', score: 0 });
   const todayBest = tb.date === t ? Math.max(tb.score || 0, score) : score;
   store.set('today', { date: t, score: todayBest });
-  if (window.Ballpark) Ballpark.report(ID, { score: todayBest, label: `${fmt(todayBest)} pts` });
+  const dd = daily && daily.date === t ? daily : dailyOf(t);
+  if (window.Ballpark) Ballpark.report(ID, { score: todayBest, label: dd.dist ? `Daily ${fmt(dd.dist)} m` : `${fmt(todayBest)} pts` });
 
-  lastResult = { score, dist, gems: run.gems, bonus: Math.round(run.bonus), prevXp, lvUp: lv > prevLv, notes, newBest, kind };
+  lastResult = { score, dist, gems: run.gems, bonus: Math.round(run.bonus), prevXp, lvUp: lv > prevLv, notes, newBest, kind, daily: daily && { date: daily.date, dist: daily.dist, tries: daily.tries, medal: daily.medal } };
 }
 function showOver() {
   state = 'over';
   ui.hud.hidden = true; ui.pauseBtn.hidden = true;
   const r = lastResult;
   $('overTitle').textContent = r.kind === 'crash' ? 'WIPEOUT' : r.kind === 'fall' ? 'FELL OFF' : 'RUN ENDED';
-  $('finalScore').textContent = fmt(r.score);
-  $('breakdown').innerHTML = `<span><b>${fmt(r.dist)}</b> m</span><span><b>${r.gems}</b> gem${r.gems === 1 ? '' : 's'}</span><span><b>+${fmt(r.bonus)}</b> trick pts</span>`;
+  const dy = r.daily;
+  $('overDay').hidden = $('overMedals').hidden = !dy;
+  if (dy) { $('overDay').textContent = `DAILY HILL · ${dayLabel(dy.date)} · TRY ${dy.tries}`; $('overMedals').innerHTML = medalRow(dy); }
+  $('finalScore').textContent = dy ? `${fmt(r.dist)} m` : fmt(r.score);
+  $('breakdown').innerHTML = `<span><b>${fmt(dy ? r.score : r.dist)}</b> ${dy ? 'pts' : 'm'}</span><span><b>${r.gems}</b> gem${r.gems === 1 ? '' : 's'}</span><span><b>+${fmt(r.bonus)}</b> trick pts</span>`;
   const bo = $('bestOver');
   bo.classList.toggle('new', r.newBest && r.score > 0);
-  bo.textContent = r.newBest && r.score > 0 ? 'NEW BEST!' : `BEST ${fmt(save.bestScore)} PTS`;
+  const short = dy ? dy.dist - r.dist : 0;
+  bo.textContent = r.newBest && r.score > 0 ? (dy ? 'BEST TODAY! YOUR GHOST NOW ROLLS THIS RUN' : 'NEW BEST!')
+    : dy ? `BEST TODAY ${fmt(dy.dist)} m${short ? ` · ${fmt(short)} m SHORT` : ''}` : `BEST ${fmt(save.bestScore)} PTS`;
   $('unlock').hidden = !r.notes.length;
   $('unlock').innerHTML = r.notes.map(n => `<div>${n}</div>`).join('');
   showPanel('over');
@@ -1233,7 +1351,7 @@ addEventListener('keydown', e => {
   if ((k === ' ' || k === 'enter') && (state === 'menu' || state === 'over') && ui.shop.hidden && ui.goals.hidden) {
     const a = document.activeElement;
     if (a && a.tagName === 'BUTTON' && a.id !== 'again' && a.id !== 'go') return;
-    e.preventDefault(); startRun();
+    e.preventDefault(); if (e.repeat) return; if (state === 'over') again(); else startRun();
   }
   if ((k === ' ' || k === 'enter') && state === 'paused' && document.activeElement?.id !== 'quit') { e.preventDefault(); resume(); }
 });
@@ -1244,7 +1362,7 @@ const lift = e => pointers.delete(e.pointerId);
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 addEventListener('blur', () => { keys.clear(); pointers.clear(); pause(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'menu') refreshMenu(); });
 function steer() {
   if (window.__dhPilot) return window.__dhPilot();   // automated tests only
   let d = 0;
@@ -1254,8 +1372,9 @@ function steer() {
   return Math.max(-1, Math.min(1, d));
 }
 
-$('go').addEventListener('click', startRun);
-$('again').addEventListener('click', startRun);
+$('go').addEventListener('click', () => startRun());
+$('goDaily').addEventListener('click', () => startRun('daily'));
+$('again').addEventListener('click', again);
 $('resume').addEventListener('click', resume);
 $('quit').addEventListener('click', () => { state = 'play'; endRun('quit'); });
 $('openShop').addEventListener('click', () => openShop('start'));
@@ -1268,7 +1387,9 @@ $('quality').addEventListener('click', () => setQuality(save.quality === 'high' 
 ui.pauseBtn.addEventListener('click', () => { pause(); ui.pauseBtn.blur(); });
 $('share').addEventListener('click', async () => {
   const r = lastResult; if (!r) return;
-  const text = `DOWNHILL: ${fmt(r.score)} pts · ${fmt(r.dist)} m · ${r.gems} gem${r.gems === 1 ? '' : 's'} (level ${levelInfo(save.xp).lv})\n${location.href.split('#')[0]}`;
+  const dy = r.daily;
+  const text = dy ? `DOWNHILL Daily Hill, ${dayLabel(dy.date)}: ${fmt(dy.dist)} m${dy.medal ? ` · ${MEDALS[dy.medal - 1].name.toLowerCase()} medal` : ''} · ${dy.tries} ${dy.tries === 1 ? 'try' : 'tries'}\n${location.href.split('#')[0]}`
+    : `DOWNHILL: ${fmt(r.score)} pts · ${fmt(r.dist)} m · ${r.gems} gem${r.gems === 1 ? '' : 's'} (level ${levelInfo(save.xp).lv})\n${location.href.split('#')[0]}`;
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch {
     const ta = document.createElement('textarea'); ta.value = text; document.body.append(ta); ta.select();
@@ -1300,6 +1421,7 @@ function trackRow() {
 }
 
 function step(dt) {
+  if (daily && simT >= run.ghost.length / 3 * GHOST_DT) sampleGhost();
   simT += dt;
   const r0 = row(b.ci);
   const dir = steer();
@@ -1567,6 +1689,7 @@ function frame(now) {
     ensureTrack(b.ci);
     drawTrack(b.ci);
     bestGate.update(b.ci);
+    if (daily) ghost.update(simT);
     const z = zoneOf(b.ci);
     run.maxZone = Math.max(run.maxZone, Math.floor(b.ci / ZONE_ROWS));
     if (z !== zoneShown) applyZone(z);
@@ -1583,6 +1706,9 @@ function frame(now) {
     const dist = Math.max(0, Math.floor(progress() - startS));
     ui.score.textContent = fmt(dist + run.bonus);
     ui.dist.textContent = `${fmt(dist)} m`;
+    const nxt = bestGate.ahead();
+    ui.togo.textContent = nxt ? `${nxt.name} IN ${fmt(Math.max(0, nxt.m - dist))} m` : '';
+    if (nxt) ui.togo.style.color = nxt.color;
     ui.gems.textContent = run.gems;
     const sp = b.v.length();
     ui.speed.textContent = `${Math.round(sp * 3.6)} km/h`;
@@ -1591,9 +1717,10 @@ function frame(now) {
     ui.mult.hidden = m < 2;
     if (m >= 2) ui.mult.textContent = `x${m} COMBO`;
     if (bestGate.target && !bestGate.passed && progress() >= bestGate.target) {
-      bestGate.passed = true; run.beatBest = true; bestGate.flash();
-      toast('NEW BEST', `past ${fmt(bestGate.target - startS)} m`); sfx.best();
-      burst(b.p, 46, '#ffd166', 9, 5, 1.1, 1.4);
+      const st = bestGate.stop;
+      bestGate.passed = true; if (st.best) run.beatBest = true; bestGate.flash();
+      toast(st.best ? 'NEW BEST' : `${st.name} MEDAL`, `past ${fmt(st.m)} m`); sfx.best();
+      burst(b.p, 46, st.color, 9, 5, 1.1, 1.4);
       if (dist >= nextMilestone) nextMilestone += 500;   // don't let a milestone toast cover it
     }
     if (dist >= nextMilestone) { if (zoneOf(b.ci) === zoneOf(b.ci - 3)) toast(`${fmt(nextMilestone)} m`); sfx.ding(); nextMilestone += 500; }
@@ -1653,7 +1780,7 @@ resetWorld();
 refreshMenu();
 requestAnimationFrame(frame);
 // test hook (used by automated checks only)
-window.__downhill = { kit, applySkin, get state() { return state; }, ball: b, start: startRun, rows: () => rows, save, setQuality, get run() { return run; }, openShop, openGoals, progress, difficulty, row,
+window.__downhill = { kit, applySkin, get state() { return state; }, ball: b, start: startRun, rows: () => rows, save, ghost, dailyOf, resetWorld, ensure: ensureTrack, get daily() { return daily; }, setQuality, get run() { return run; }, openShop, openGoals, progress, difficulty, row,
   get lastDeath() { return lastDeath; }, get simT() { return simT; },
   fast(sec) { for (let k = 0; k < sec / SUB && state === 'play'; k++) { step(SUB); if (k % 20 === 0) ensureTrack(b.ci); } placeCamera(true); drawTrack(b.ci); return state; } };
 window.__dhGate = bestGate;

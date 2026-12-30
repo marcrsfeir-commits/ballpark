@@ -13,7 +13,7 @@
 <canvas id="view" aria-label="Downhill game view"></canvas>
 
 <div class="hud" id="hud" hidden>
-  <div class="stat"><span class="k">SCORE</span><span class="v" id="score">0</span><span class="s" id="dist">0 m</span></div>
+  <div class="stat"><span class="k">SCORE</span><span class="v" id="score">0</span><span class="s" id="dist">0 m</span><span class="s togo" id="togo"></span></div>
   <div class="stat right"><span class="k">GEMS</span><span class="v gem" id="runGems">0</span><span class="s" id="speed">0 km/h</span></div>
 </div>
 <div class="mult" id="mult" hidden></div>
@@ -32,6 +32,8 @@
   <h1>DOWNHILL</h1>
   <p class="sub">Roll as far as you can. Grab gems, hit ramps, it only gets faster.</p>
   <button class="big" id="go" type="button">ROLL ▸</button>
+  <button class="daily" id="goDaily" type="button"><span class="d-ic" data-ico="flag"></span>
+    <span class="d-tx"><b>DAILY HILL <em id="dailyDate"></em></b><small id="dailySub"></small></span><span class="d-md" id="dailyMedals" aria-hidden="true"></span></button>
   <div class="tabs">
     <button class="tab" id="openShop" type="button"><span data-ico="palette"></span>SKINS</button>
     <button class="tab" id="openGoals" type="button"><span data-ico="trophy"></span>GOALS <em id="goalCount"></em></button>
@@ -59,9 +61,11 @@
 
 <!-- game over -->
 <section class="panel" id="over" hidden>
+  <p class="overday" id="overDay" hidden></p>
   <h2 id="overTitle">WIPEOUT</h2>
   <div class="result" id="finalScore">0</div>
   <div class="breakdown" id="breakdown"></div>
+  <div class="medals" id="overMedals" hidden></div>
   <div class="lvl over-lvl"><span class="badge" id="lvlNum2">1</span><div class="bar"><i id="lvlBar2"></i></div><span class="xp" id="lvlXp2"></span></div>
   <p class="unlock" id="unlock" hidden></p>
   <p class="best" id="bestOver"></p>

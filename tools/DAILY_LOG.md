@@ -449,3 +449,18 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - KRILLDIVE: space-16 reads "Name a named feature on the Moon or Mars".
 - KRILLDIVE home on phones: "HOW TO PLAY" and "DIVE #108" are faint on the water.
+
+## 2026-12-30 (Wed) — DOWNHILL: Daily Hill, a ghost to chase, medal gates
+- **Daily Hill:** one seeded track a day, the same for everyone, as many tries as you like, longest roll counts. Medals at 400 / 1,000 / 2,000 m (+15 / 40 / 100 gems, once a day). Each day starts in a different colour zone. Button on the menu under ROLL.
+- **Ghost:** your best run of the day rolls half a second (~10 m) ahead of you and puffs out where that run ended. (Everyone rolls at the same set pace, so a ghost at your own time would just sit on top of your ball.)
+- **Gates and readout:** the BEST gate is now a list of stops, so the Daily has bronze / silver / gold gates too. A small tag under the distance says what is next, "SILVER IN 475 m" (free rolls: "BEST IN 85 m"; closes the 12-17 idea).
+- Daily runs count for XP, gems and goals but never touch the free-roll best score or distance.
+- Fixes: holding Enter through a wipeout skipped the result; on short screens the result card opened scrolled past the score, and AGAIN now stays in reach; phone landscape menu fits both ROLL and the Daily.
+- How: the generator draws from `rand`, swapped for two seeded streams while track is built (track / scenery, so new scenery can't change a day's track). **Changing the track generator changes every Daily**, so add a cutover day. New key `ballpark.downhill.daily` (~8 KB for a 1,000 m run, one day kept). No existing keys changed.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/dh-daily.mjs gen|desk|phone|small|land, dh-edge.mjs, hub-note-dh2.mjs): same date built twice in different steps = 2,441 identical rows; next day differs; 60 days without a broken row. Two tries by an autopilot at 1280x860, 375x812 (6x CPU throttle: 8 ms median, 17 ms p95 frames on this PC), 320x568, 812x375: ghost, best gate, medals, results, reload. Held Enter, quit, a run across midnight, new day clears the ghost, share text, offline. 0 console errors, no horizontal scroll. Hub note at both widths.
+- Difficulty: the autopilot's furthest over 24 Daily tracks ran from 62 m to 2,650 m (5 past gold distance). Medal distances not tried by a person. Not checked: other browsers (a tiny rounding difference could in theory change a track), a real phone, a medal gate rolled through in real time (only the best gate was), sound by ear.
+- Version: ab2c5bf.
+
+### Ideas
+- DOWNHILL: a week strip of Daily distances; a ghost on/off switch if it distracts; a "3 Daily medals" goal.
+- ODD HUE: dark theme to match the hub (12-16 idea) is still open.
