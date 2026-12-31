@@ -27,7 +27,7 @@ const GAMES = [
   {
     id: 'oddhue', name: 'ODD HUE', path: 'games/oddhue/', insp: 'inspired by the HSL Color Game',
     blurb: 'Six blocks, one is a shade off. Find it — they get closer every time.',
-    bg: 'linear-gradient(160deg,#ffffff 0%,#eceaf8 100%)', fg: '#16161d', accent: '#5b5bd6', glow: 'rgba(91,91,214,.18)',
+    bg: 'linear-gradient(160deg,#26263f 0%,#13131c 100%)', accent: '#a5a5f5', glow: 'rgba(125,125,240,.35)',
     art: `<svg viewBox="0 0 96 66" aria-hidden="true">${[0,1,2,3,4,5].map(i=>`<rect x="${4+(i%3)*31}" y="${4+Math.floor(i/3)*31}" width="27" height="27" rx="5" fill="${i===4?'#7474ea':'#5b5bd6'}"/>`).join('')}</svg>`,
   },
   {

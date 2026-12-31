@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#101116">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Odd Hue · BALLPARK</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='6' height='6' rx='1' fill='%235b5bd6'/%3E%3Crect x='9' y='1' width='6' height='6' rx='1' fill='%235b5bd6'/%3E%3Crect x='1' y='9' width='6' height='6' rx='1' fill='%235b5bd6'/%3E%3Crect x='9' y='9' width='6' height='6' rx='1' fill='%237a7af0'/%3E%3C/svg%3E">
@@ -39,6 +40,10 @@
         <div class="eye-sw"><canvas id="eyeA" width="4" height="4"></canvas><canvas id="eyeB" width="4" height="4"></canvas></div>
         <div class="eye-txt"><span id="eyeRank" class="eye-rank"></span><span id="eyeGap" class="eye-gap"></span></div>
       </div>
+      <div id="miss" class="eye" hidden>
+        <div class="eye-sw"><canvas id="missA" width="4" height="4"></canvas><canvas id="missB" width="4" height="4"></canvas></div>
+        <div class="eye-txt"><span class="eye-rank">The one that got you</span><span id="missGap" class="eye-gap"></span></div>
+      </div>
       <p id="overText" class="over-text"></p>
       <div class="over-btns">
         <button id="again" class="btn primary">Try again</button>
@@ -47,10 +52,15 @@
     </div>
   </section>
 
+  <section id="week" class="week" hidden>
+    <h2>Your last 7 Dailies</h2>
+    <div id="weekBars" class="week-bars" role="list"></div>
+  </section>
+
   <section class="how">
     <p><b>Classic</b> — one wrong tap ends the run. Blocks get closer in colour as you go.</p>
     <p><b>Rush</b> — 60 seconds, the grid grows, a wrong tap costs 3 seconds.</p>
-    <p><b>Daily</b> — a fresh set of colours each day. Only your first run counts.</p>
+    <p><b>Daily</b> — a fresh set of colours each day. Only your first run counts; leave halfway and it picks up where you stopped.</p>
     <p><b>Shades</b> — drag the tiles (or tap two to swap) into a smooth fade between the two pinned ends. Each sorted strip adds time; strips get longer and closer.</p>
   </section>
 </main>

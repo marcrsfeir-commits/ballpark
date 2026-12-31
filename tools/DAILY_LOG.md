@@ -464,3 +464,18 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - DOWNHILL: a week strip of Daily distances; a ghost on/off switch if it distracts; a "3 Daily medals" goal.
 - ODD HUE: dark theme to match the hub (12-16 idea) is still open.
+
+## 2026-12-31 (Thu, the late 30 Dec 16:00 run) — ODD HUE: dark theme, a Daily with history, and blocks that keep their colour
+- **Bug: the game changed the colours you were judging.** On desktop, hovering a block made it 4% brighter (gaps go down to 1.4%); on phones a tap flashed the browser's blue highlight over it. Both gone.
+- **Dark theme** to match the hub (12-16 idea), card on the hub too. The board card stays neutral grey so it doesn't tint the blocks.
+- **Daily:** last 7 scores as bars under the board. Leaving halfway now picks up where you stopped; before, you could back out and replay the same colours until it went well. A run that crosses midnight counts for the day it began. A broken streak no longer shows as alive.
+- **Results:** "The one that got you" puts the missed pair edge to edge with the gap and direction. Rush shows "-3s" by the clock.
+- **Enter:** holding it no longer skips the result, and Enter on Copy score no longer restarts. Keyboard players keep their place on the board.
+- Sideways phones: the whole board fits. 320 px: the Rush tab no longer wraps.
+- New keys `ballpark.oddhue.dailyLog` (60 days) and `dailyRun`; old ones unchanged, yesterday's saved score seeds the bars.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/oh-dark.mjs desk|phone|small|land): 25-30 checks each at 1280x860, 375x812, 320x568, 812x375 (touch, 6x CPU throttle): all pass, 0 console errors, no horizontal scroll; pill-audit covers no control; opens offline (oh-off.mjs); hub note at both widths (hub-note-oh.mjs). Not checked: a real phone, sound by ear, a full 60 s Rush or a sorted Shades strip (that logic wasn't changed).
+- Version: a6dafd3.
+
+### Ideas
+- ODD HUE: the gap is HSL lightness, which the eye doesn't see evenly (yellow vs blue), so equal gaps differ in difficulty; OKLCH would be fairer (cutover day for the Daily).
+- ODD HUE: "Warming up" for a 15% gap is the only rank most short runs see; the Daily is still different on every device.

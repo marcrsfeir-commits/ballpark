@@ -12,6 +12,11 @@ let cur = null, finest = null; // this round's colours; the smallest shade gap f
 const best = store.get('best', { classic: 0, rush: 0, daily: 0, shades: 0 });
 const dailyStreak = store.get('dailyStreak', { lastDay: null, streak: 0 });
 
+// every official Daily score by date, for the week strip (older saves only knew the latest one)
+const dailyLog = store.get('dailyLog', {});
+{ const d = store.get('daily', null); if (d && !(d.date in dailyLog)) dailyLog[d.date] = d.score; }
+let runDay = ''; // the day this Daily run belongs to, even if it ends after midnight
+
 const today = () => (BP ? BP.today() : new Date().toISOString().slice(0, 10));
 function isConsecutive(lastDay, currentDay) {
   if (!lastDay) return false;
@@ -53,8 +58,8 @@ function paint(colour) {
   return c;
 }
 function tint(h, s) {
-  document.body.style.backgroundColor = `hsl(${h} 30% 97%)`;
-  document.documentElement.style.setProperty('--accent', `hsl(${h} ${Math.max(45, s)}% 45%)`);
+  document.body.style.backgroundColor = `hsl(${h} 26% 8%)`;
+  document.documentElement.style.setProperty('--accent', `hsl(${h} ${Math.max(55, s)}% 74%)`);
 }
 
 // ---------- difficulty ----------
@@ -74,7 +79,7 @@ function newRound() {
   const d = delta() * (rand() < 0.5 ? -1 : 1);
   const l2 = Math.min(92, Math.max(8, l + d));
   oddIndex = Math.floor(rand() * count);
-  cur = { a: `hsl(${h} ${s}% ${l}%)`, b: `hsl(${h} ${s}% ${l2}%)`, gap: Math.abs(l2 - l) };
+  cur = { a: `hsl(${h} ${s}% ${l}%)`, b: `hsl(${h} ${s}% ${l2}%)`, gap: Math.abs(l2 - l), dir: l2 > l ? 'lighter' : 'darker' };
   tint(h, s);
   const frag = document.createDocumentFragment();
   for (let i = 0; i < count; i++) {
@@ -84,7 +89,9 @@ function newRound() {
     b.dataset.i = i;
     frag.append(b);
   }
+  const focused = [...grid.children].indexOf(document.activeElement); // keep a keyboard player's place
   grid.replaceChildren(frag);
+  if (focused >= 0) grid.children[Math.min(focused, count - 1)].focus({ preventScroll: true });
   grid.classList.remove('pop'); void grid.offsetWidth; grid.classList.add('pop');
 }
 
@@ -241,21 +248,20 @@ function start(m) {
   clearTimeout(solveTimer);
   $('#score').textContent = '0';
   $('#best').textContent = best[m] || 0;
-  const streakEl = $('#bestStreak');
-  if (m === 'daily' && dailyStreak.streak > 1) {
-    streakEl.textContent = `${dailyStreak.streak}-day streak`;
-    streakEl.hidden = false;
-  } else {
-    streakEl.hidden = true;
-  }
+  showStreak();
+  document.querySelector('.lost')?.remove();
   $('#over').hidden = true;
   $('.sub').textContent = m === 'shades' ? 'Sort the shades into a smooth fade.' : 'Find the block with a different shade or brightness.';
   grid.hidden = m === 'shades';
   strip.hidden = m !== 'shades';
   const daily = store.get('daily', null);
+  let resume = 0;
   if (m === 'daily') {
-    rand = BP ? BP.rng('oddhue:' + BP.today() + ':' + BP.deviceSeed()) : Math.random;
-    $('#msg').textContent = daily && daily.date === today() ? `Today's official score: ${daily.score}. This run is practice.` : "Today's daily colours. Only your first run counts.";
+    runDay = today();
+    const open = store.get('dailyRun', null);
+    if (open && open.date === runDay && !(daily && daily.date === runDay)) resume = open.score;
+    rand = BP ? BP.rng('oddhue:' + runDay + ':' + BP.deviceSeed()) : Math.random;
+    $('#msg').textContent = daily && daily.date === today() ? `Today's official score: ${daily.score}. This run is practice.` : resume ? `Picking up today's run at ${resume}.` : "Today's daily colours. Only your first run counts.";
   } else {
     rand = Math.random;
     $('#msg').textContent = m === 'rush' ? '60 seconds. Go!' : m === 'shades' ? 'Drag tiles into a smooth fade. The dotted ends stay put.' : "Tap the block that's different.";
@@ -267,7 +273,40 @@ function start(m) {
     clockTimer = setInterval(tickClock, 100);
     tickClock();
   }
+  // an unfinished Daily carries on where it stopped: replay the seeded rounds already solved
+  for (let i = 0; i < resume; i++) { newRound(); score++; keepFinest(); }
+  $('#score').textContent = score;
   if (m === 'shades') newStrip(); else newRound();
+  showWeek();
+}
+
+function showStreak() {
+  const el = $('#bestStreak');
+  const alive = dailyStreak.lastDay === today() || isConsecutive(dailyStreak.lastDay, today());
+  el.hidden = !(mode === 'daily' && dailyStreak.streak > 1 && alive);
+  el.textContent = `${dailyStreak.streak}-day streak`;
+}
+
+// ---------- the last seven Dailies ----------
+function showWeek() {
+  const box = $('#week');
+  box.hidden = mode !== 'daily';
+  if (box.hidden) return;
+  const base = new Date(runDay + 'T00:00:00Z').getTime();
+  const days = Array.from({ length: 7 }, (_, i) => new Date(base - (6 - i) * 864e5).toISOString().slice(0, 10));
+  const top = Math.max(1, ...days.map(d => dailyLog[d] || 0));
+  $('#weekBars').replaceChildren(...days.map(d => {
+    const has = d in dailyLog, el = document.createElement('div'), bar = document.createElement('i');
+    const num = document.createElement('b'), name = document.createElement('span');
+    el.className = 'day' + (d === runDay ? ' now' : '') + (has ? '' : ' none');
+    num.textContent = has ? dailyLog[d] : '';
+    bar.style.height = has ? 4 + Math.round(40 * dailyLog[d] / top) + 'px' : '4px';
+    name.textContent = new Date(d + 'T00:00:00Z').toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' });
+    el.setAttribute('role', 'listitem');
+    el.setAttribute('aria-label', `${d}: ${has ? dailyLog[d] : 'not played'}`);
+    el.append(num, bar, name);
+    return el;
+  }));
 }
 
 function tickClock() {
@@ -286,11 +325,13 @@ grid.addEventListener('click', e => {
   if (i === oddIndex) {
     score++;
     spotted();
+    if (mode === 'daily') { const d = store.get('daily', null); if (!d || d.date !== runDay) store.set('dailyRun', { date: runDay, score }); }
     ring(b);
     beep(420 + Math.min(score, 40) * 18, 0.08, 'triangle');
     newRound();
   } else if (mode === 'rush') {
     clockLeft -= 3;
+    penalty();
     beep(140, 0.15, 'square', 0.08);
     grid.classList.remove('shake'); void grid.offsetWidth; grid.classList.add('shake');
   } else {
@@ -304,7 +345,15 @@ function spotted() {
   const el = $('#score');
   el.textContent = score;
   el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
-  if (cur && (!finest || cur.gap < finest.gap)) finest = { ...cur };
+  keepFinest();
+}
+function keepFinest() { if (cur && (!finest || cur.gap < finest.gap)) finest = { ...cur }; }
+// Rush: the three lost seconds drop off the clock
+function penalty() {
+  const el = document.createElement('span');
+  el.className = 'lost'; el.textContent = '-3s';
+  $('.board-card').append(el);
+  setTimeout(() => el.remove(), 700);
 }
 // a ring that grows and fades where the right block was, so a find feels like a hit even though the grid refreshes at once
 function ring(btn) {
@@ -318,15 +367,19 @@ function ring(btn) {
 const RANKS = [[12, 'Warming up'], [7, 'Good eye'], [4, 'Sharp eye'], [2.5, 'Hawk eye'], [0, 'Pixel perfect']];
 const rankOf = gap => RANKS.find(([min]) => gap >= min)[1];
 const gapText = g => (g < 10 ? g.toFixed(1) : Math.round(g)) + '%';
-function showEye() {
-  const box = $('#eye');
-  box.hidden = !finest;
-  if (!finest) return;
-  for (const [id, col] of [['#eyeA', finest.a], ['#eyeB', finest.b]]) {
-    const g = $(id).getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 4, 4);
+function swatch(id, col) { const g = $(id).getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 4, 4); }
+function showEye(missed) {
+  // the pair that ended the run, edge to edge, where the difference is far easier to see
+  $('#miss').hidden = !missed;
+  if (missed) {
+    swatch('#missA', missed.a); swatch('#missB', missed.b);
+    $('#missGap').textContent = `The odd block was ${gapText(missed.gap)} ${missed.dir}`;
   }
+  $('#eye').hidden = !finest;
+  if (!finest) return;
+  swatch('#eyeA', finest.a); swatch('#eyeB', finest.b);
   $('#eyeRank').textContent = rankOf(finest.gap);
-  $('#eyeGap').textContent = (mode === 'shades' ? 'Finest step you sorted: ' : 'Smallest gap you spotted: ') + gapText(finest.gap) + ' brightness';
+  $('#eyeGap').textContent = (mode === 'shades' ? 'Finest step you sorted: ' : 'Smallest gap you spotted: ') + gapText(finest.gap);
 }
 
 function end(wrongIndex) {
@@ -350,16 +403,22 @@ function end(wrongIndex) {
   let note = isBest && score > 0 ? 'New high score!' : `Best: ${best[mode] || 0}`;
   if (mode === 'daily') {
     const daily = store.get('daily', null);
-    if (!daily || daily.date !== today()) {
-      store.set('daily', { date: today(), score });
-      if (isConsecutive(dailyStreak.lastDay, today())) {
+    if (!daily || daily.date !== runDay) {
+      store.set('daily', { date: runDay, score });
+      store.set('dailyRun', null);
+      dailyLog[runDay] = score;
+      for (const d of Object.keys(dailyLog).sort().slice(0, -60)) delete dailyLog[d];
+      store.set('dailyLog', dailyLog);
+      showWeek();
+      if (isConsecutive(dailyStreak.lastDay, runDay)) {
         dailyStreak.streak++;
       } else {
         dailyStreak.streak = 1;
       }
-      dailyStreak.lastDay = today();
+      dailyStreak.lastDay = runDay;
       store.set('dailyStreak', dailyStreak);
-      BP?.report('oddhue', { score, label: `${score} in a row` });
+      showStreak();
+      if (runDay === today()) BP?.report('oddhue', { score, label: `${score} in a row` });
       let streakText = '';
       if (dailyStreak.streak > 1) {
         streakText = ` · ${dailyStreak.streak}-day streak!`;
@@ -372,14 +431,14 @@ function end(wrongIndex) {
     : mode === 'rush' ? (clockLeft <= 0 ? `Time! You found ${score}.` : `${score} found`)
     : `Game over — ${score} in a row`;
   $('#overText').textContent = note;
-  showEye();
+  showEye(wrongIndex == null ? null : cur);
   $('#over').hidden = false;
   $('#msg').textContent = mode === 'shades' ? 'This is how the last strip fades.' : wrongIndex == null ? '' : 'The odd one is outlined in green.';
 }
 
 $('#again').addEventListener('click', () => start(mode));
 $('#share').addEventListener('click', () => {
-  const label = mode === 'daily' ? `Daily ${today()}` : mode === 'rush' ? 'Rush 60s' : mode === 'shades' ? 'Shades (strips sorted)' : 'Classic';
+  const label = mode === 'daily' ? `Daily ${runDay}` : mode === 'rush' ? 'Rush 60s' : mode === 'shades' ? 'Shades (strips sorted)' : 'Classic';
   const eye = finest ? ` · ${rankOf(finest.gap)} (${gapText(finest.gap)} gap)` : '';
   const text = `Odd Hue · ${label}: ${score}${eye}\nBALLPARK`;
   navigator.clipboard?.writeText(text).then(() => toast('Copied!'), () => toast(text));
@@ -387,7 +446,14 @@ $('#share').addEventListener('click', () => {
 document.querySelectorAll('.modes button').forEach(b => b.addEventListener('click', () => start(b.dataset.mode)));
 
 addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !running) return start(mode);
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Enter') {
+    if (e.repeat) return e.preventDefault(); // a held Enter must not run past the result
+    if (running || e.target.closest?.('.over, .modes, .mute, a')) return; // let a focused button do its own job
+    e.preventDefault();
+    return start(mode);
+  }
+  if (e.repeat) return;
   const n = Number(e.key);
   if (running && n >= 1 && n <= 9) {
     if (mode === 'shades') tapTile(n - 1);
