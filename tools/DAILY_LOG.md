@@ -479,3 +479,19 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - ODD HUE: the gap is HSL lightness, which the eye doesn't see evenly (yellow vs blue), so equal gaps differ in difficulty; OKLCH would be fairer (cutover day for the Daily).
 - ODD HUE: "Warming up" for a 15% gap is the only rank most short runs see; the Daily is still different on every device.
+
+## 2026-12-31 (Thu, the 16:00 run) — JARFUL: open any jar again, a week of Daily scores, and four bugs
+- **End of a run:** the text table is now five pictures of your jars. Tap one and it is back on the stage with the count, what you said and how far off; spin it as long as you like. Works in Daily, Fill To and Pick Out. A Daily jar still opens after a reload (it is poured again from its seed, same count).
+- **Daily history:** last 7 days as bars, and a day streak (also in the copied result).
+- **Bug: the Daily could be replayed.** Leaving halfway restarted at jar 1 with the same jars, answers already seen. Each jar is now saved the moment you lock it in, and you carry on at the next one.
+- **Bug: switching mode during the count** dropped the old jar's answer into the new mode as a scored round.
+- **Bug: the 15 s clock ran behind the how-to**, so a first-time player lost jar 1 while reading. Pouring now starts when it is closed; new "?" button by the mute button, and the clock waits while it is open.
+- **Bug: an empty Submit or Enter counted as a guess of 0** and burned the jar. Now it asks for a number.
+- A page left open overnight gets the new day's jars; a run across midnight counts for the day it began. On sideways phones the how-to button was off the screen. Mode buttons no longer wrap at 320 px.
+- New keys `ballpark.jarful.dailyRun` and `dailyLog`; old ones unchanged (`daily.results` gains a small picture `t`, ~25 KB a day, today only). Jar seeds and Daily picks unchanged.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/jar-day.mjs <desk|phone|small|land> <full|edge|modes>): the four bugs reproduced on the old version first (jar-old.mjs). `full` at 1280x860, 375x812, 320x568, 812x375 (touch, 6x CPU throttle), `edge` and `modes` on desktop and one phone size each: all pass, 0 console errors, no horizontal scroll; every reopened jar had the same item and count, before and after a reload. Held Enter (jar-enter.mjs, which had relied on the empty-guess bug and now types a real guess); offline and hub note (jar-off.mjs). Not checked: a real phone, sound by ear.
+- Version: 6c2508c.
+
+### Ideas
+- JARFUL: "how full" hint after the answer (a full one of these holds about N) to help people learn to estimate.
+- JARFUL: Pick Out Daily; Over/Under and Practice jars can't be reopened.

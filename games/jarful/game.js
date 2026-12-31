@@ -56,10 +56,11 @@ let fitDist = 17;
 function fitCamera(reset) {
   if (!dims) return;
   const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const L = (dims.lift || 0) + (dims.bail ? dims.top * 0.6 : 0), halfW = dims.ext, halfH = (dims.Hv + L) / 2 + 1;   // L: stem below / handle above
+  const L = (dims.lift || 0) + (dims.bail ? dims.top * 0.6 : 0), up = spec.review ? (dims.Hv + L) * 0.15 : 0;   // L: stem below / handle above; up: room for the caption
+  const halfW = dims.ext, halfH = (dims.Hv + L) / 2 + 1 + up;
   fitDist = Math.max(halfH / t, halfW / (t * camera.aspect)) + dims.ext / 1.45;
   controls.minDistance = fitDist * 0.6; controls.maxDistance = fitDist * 1.6;
-  controls.target.set(0, (dims.Hv + L) * 0.45, 0);
+  controls.target.set(0, (dims.Hv + L) * 0.45 + up, 0);
   const dir = camera.position.clone().sub(controls.target);
   if (reset || dir.lengthSq() < 1e-6) dir.set(0, 0.45, 1);
   const d = reset ? fitDist : THREE.MathUtils.clamp(dir.length(), controls.minDistance, controls.maxDistance);
@@ -318,7 +319,7 @@ function applySnap(s) {
   }
   mesh.count = n;
   mesh.instanceMatrix.needsUpdate = true;
-  if (n > spawned && Math.floor(n / 3) > Math.floor(spawned / 3)) plink(500 + Math.random() * 500);
+  if (n > spawned && Math.floor(n / 3) > Math.floor(spawned / 3) && !spec.review) plink(500 + Math.random() * 500);
   spawned = n;
 }
 function onSnap(s) {
@@ -328,14 +329,15 @@ function onSnap(s) {
   applySnap(s);
   if (s.topY > dims.Hv - 0.45) { dims.Hv = s.topY + 0.5; buildJarVisual(spec.accent); fitCamera(false); }
   if (s.removed) console.warn(`Jarful: ${s.removed} item(s) left the jar and were not counted`);
-  if (phase === 'dropping') { spec.count = s.n; if (flags) spec.answer = flags.slice(0, s.n).filter(Boolean).length; if (spec.summary) phase = 'shown'; else beginGuess(); }
+  if (phase === 'dropping') { spec.count = s.n; if (flags) spec.answer = flags.slice(0, s.n).filter(Boolean).length; if (spec.review) { phase = 'shown'; onReviewed(); } else beginGuess(); }
   else if (phase === 'finishing') { spec.count = s.n; scoreRound(spec.target); }
 }
 
 // ---------- round ----------
 let phase = 'idle', timeLeft = 15, pouring = false;
 const palette = [];
-function newJar(cfg) {
+// `pile`: a frozen snapshot from earlier in this visit, shown again as it was instead of being poured
+function newJar(cfg, pile) {
   spec = cfg;
   document.documentElement.style.setProperty('--accent', cfg.accent);
   dims = jarDims(cfg.jar);
@@ -380,10 +382,10 @@ function newJar(cfg) {
   lastStart = {
     gen, jar: cfg.jar, kind: cfg.kind, H: dims.H, R: dims.R, top: dims.top, rect: !!dims.rect, Rx: dims.Rx, Rz: dims.Rz, fill: !!cfg.fill,
     count: cfg.fill ? 0 : cfg.count, max: cfg.max, seed: Math.floor(cfg.rand() * 4294967296),
-    spawnRate: Math.max(1, cfg.count / (reduce ? 50 : 140)), pourRate: Math.max(8, (cfg.target || 0) / 4), fast: document.hidden,
+    spawnRate: Math.max(1, cfg.count / (reduce ? 50 : 140)), pourRate: Math.max(8, (cfg.target || 0) / 4), fast: document.hidden || !!cfg.review,
   };
-  send({ t: 'start', cfg: lastStart });
-  $('#overlay').hidden = true;
+  $('#overlay').hidden = true; $('#cap').hidden = !cfg.review;
+  if (pile) onSnap({ ...pile, gen }); else send({ t: 'start', cfg: lastStart });
 }
 function setPouring(on) {
   if (pouring === on) return;
@@ -397,31 +399,39 @@ function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   if (latest && latest !== applied) applySnap(latest);
-  if (phase === 'guess' && spec.timed && !contextLost) {
+  if (phase === 'guess' && spec.timed && !contextLost && $('#help').hidden) {
     timeLeft -= dt;
     const s = Math.max(0, Math.ceil(timeLeft));
     $('#timer').textContent = ':' + String(s).padStart(2, '0');
     $('#timer').classList.toggle('low', timeLeft < 5);
     if (s !== loop.lastS && timeLeft < 5 && s > 0) tick();
     loop.lastS = s;
-    if (timeLeft <= 0) submitGuess();
+    if (timeLeft <= 0) submitGuess(true);
   }
   controls.update();
   if (!contextLost) renderer.render(scene, camera);
   if (DEBUG) document.title = `${phase} ${spawned}/${spec?.count} ${Math.ceil(timeLeft)}`;
 }
-if (DEBUG) window.__jarful = () => ({ phase, kind: spec?.kind, jar: spec?.jar, Hv: dims?.Hv, shown: mesh?.count ?? 0, count: spec?.count, pick: spec?.pick?.name, answer: spec?.answer, flagsDrawn: flags && mesh ? flags.slice(0, mesh.count).filter(Boolean).length : null, inJar: latest?.frozen ? latest.n : null, removed: latest?.removed ?? 0, topY: latest?.topY, jarH: dims?.Hv, worker: !!worker, frustumCulled: mesh?.frustumCulled, dpr: renderer.getPixelRatio(), steps: latest?.steps, calls: renderer.info.render.calls, tris: renderer.info.render.triangles });
+if (DEBUG) window.__jarful = () => ({ phase, mode, round, runDay, kind: spec?.kind, jar: spec?.jar, Hv: dims?.Hv, shown: mesh?.count ?? 0, count: spec?.count, pick: spec?.pick?.name, answer: spec?.answer, flagsDrawn: flags && mesh ? flags.slice(0, mesh.count).filter(Boolean).length : null, inJar: latest?.frozen ? latest.n : null, removed: latest?.removed ?? 0, topY: latest?.topY, jarH: dims?.Hv, worker: !!worker, frustumCulled: mesh?.frustumCulled, dpr: renderer.getPixelRatio(), steps: latest?.steps, calls: renderer.info.render.calls, tris: renderer.info.render.triangles });
 resize();
 requestAnimationFrame(loop);
 
 // ---------- modes ----------
-let mode = 'daily', round = 0, results = [], streak = 0, dailyDone = null;
-const today = BP.today(), dayNo = BP.dayNumber('2026-09-15');
+let mode = 'daily', round = 0, results = [], streak = 0;
+// The day being played. Read again each time the Daily opens, so a page left open overnight gets the new jars,
+// while a run that crosses midnight still counts for the day it began.
+let runDay = BP.today();
+const dayNo = () => BP.dayNumber('2026-09-15', new Date(runDay + 'T12:00:00'));
+// Daily totals by date (for the week bars and the streak); older saves only knew the latest one.
+const dailyLog = store.get('dailyLog', {});
+{ const d = store.get('daily', null); if (d && !(d.date in dailyLog)) dailyLog[d.date] = d.total; }
+const dayBefore = (day, n = 1) => new Date(Date.parse(day + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10);
+function dailyStreak() { let d = runDay in dailyLog ? runDay : dayBefore(runDay), n = 0; while (d in dailyLog) { n++; d = dayBefore(d); } return n; }
 function cfgFor(rand, i, fill = false, pickOut = false) {
   const ranges = (pickOut ? [[24, 50], [40, 90], [60, 140], [90, 200], [130, 280]] : [[12, 40], [30, 80], [50, 140], [80, 220], [120, 300]])[Math.min(i, 4)];
   let count = Math.round(ranges[0] + rand() * (ranges[1] - ranges[0]));
   const pool = pickOut ? PICK_KINDS : KINDS;
-  let kind = pool[Math.floor(rand() * pool.length)], jars = mode === 'daily' && today < '2026-12-22' ? JAR_TYPES_OLD : JAR_TYPES, jar = jars[Math.floor(rand() * jars.length)];
+  let kind = pool[Math.floor(rand() * pool.length)], jars = mode === 'daily' && runDay < '2026-12-22' ? JAR_TYPES_OLD : JAR_TYPES, jar = jars[Math.floor(rand() * jars.length)];
   if (DEBUG) { const q = new URLSearchParams(location.search); if (ITEMS[q.get('kind')] && (!pickOut || PICK[q.get('kind')])) kind = q.get('kind'); if (JARS[q.get('jar')]) jar = q.get('jar'); }
   // big things in a small container: keep the pile around the rim instead of a mountain (or a capped stream)
   const cap = capacity(jar, kind), r2 = rand();
@@ -441,22 +451,31 @@ const askFor = () => (spec.pick ? `${spec.pick.name} ${ITEMS[spec.kind].name}` :
 const score = (g, a) => (g > 0 && a > 0 ? Math.round(100 * Math.exp(-4 * Math.abs(Math.log(g / a)))) : 0);
 const react = s => (s >= 95 ? 'Bang on!' : s >= 80 ? 'So close.' : s >= 55 ? 'Not bad.' : s >= 25 ? 'Ballpark-ish.' : 'Way off!');
 const grade = pts => (pts >= 90 ? 'g4' : pts >= 70 ? 'g3' : pts >= 40 ? 'g2' : 'g1');
-const squares = rs => `<span class="grades">${rs.map(r => `<i class="${grade(r.pts)}" title="${r.pts}"></i>`).join('')}</span>`;
 
 function setMode(m) {
   mode = m; round = 0; results = []; streak = 0;
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
-  dailyDone = store.get('daily', null);
-  if (m === 'daily' && dailyDone && dailyDone.date === today) return showDailySummary();
+  if (m === 'daily') {
+    runDay = BP.today();
+    const done = store.get('daily', null), open = store.get('dailyRun', null);
+    if (done && done.date === runDay) { results = done.results || []; return showResults(); }
+    if (open && open.date === runDay) { results = open.results; round = results.length; }   // carry on after the jars already answered
+  }
   nextRound();
 }
+const makeCfg = src => {
+  const cfg = cfgFor(BP.rng(src.seed), src.i, src.fill, src.pick);
+  if (src.fill) { cfg.target = cfg.count; cfg.count = 0; }
+  cfg.src = src;
+  return cfg;
+};
+const dailySrc = i => ({ seed: `jarful:${runDay}:${i}:${BP.deviceSeed()}`, i, fill: false, pick: false });
 function nextRound() {
+  setRes(false);
   const n = mode === 'daily' || mode === 'fill' || mode === 'pick' ? 5 : 0;
   drawDots(n);
-  const rand = mode === 'daily' ? BP.rng(`jarful:${today}:${round}:${BP.deviceSeed()}`) : Math.random;
-  const cfg = cfgFor(rand, mode === 'practice' || mode === 'overunder' ? Math.floor(Math.random() * 5) : round, mode === 'fill', mode === 'pick');
-  if (mode === 'fill') { cfg.target = cfg.count; cfg.count = 0; }
-  newJar(cfg);
+  newJar(makeCfg(mode === 'daily' ? dailySrc(round)
+    : { seed: 'j' + Math.random(), i: n ? round : Math.floor(Math.random() * 5), fill: mode === 'fill', pick: mode === 'pick' }));
   if (mode === 'fill') { phase = 'pour'; renderControls(); }
   else { renderControls('dropping'); }
   $('#lineFill').style.width = n ? `${(round / n) * 100}%` : '0';
@@ -490,7 +509,7 @@ function renderControls(state) {
     c.innerHTML = `<div class="target">${spec.target}</div><div class="pair"><button id="hold">HOLD TO POUR</button><button id="done" class="solid">SUBMIT</button></div>`;
     $('#hold').addEventListener('pointerdown', e => { e.preventDefault(); setPouring(true); });
     $('#hold').addEventListener('pointerleave', () => setPouring(false));
-    $('#done').onclick = () => submitGuess(spec.target);
+    $('#done').onclick = () => submitGuess();
     hint.textContent = 'hold the button (or Space), release, then submit';
     return;
   }
@@ -499,7 +518,7 @@ function renderControls(state) {
   const g = $('#g');
   const bump = d => { g.value = Math.max(0, (parseInt(g.value) || 0) + d); };
   $('#minus').onclick = () => bump(-1); $('#plus').onclick = () => bump(1);
-  g.addEventListener('keydown', e => { if (e.key === 'Enter') submitGuess(); if (e.key === 'ArrowUp') { bump(1); e.preventDefault(); } if (e.key === 'ArrowDown') { bump(-1); e.preventDefault(); } });
+  g.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.repeat) submitGuess(); if (e.key === 'ArrowUp') { bump(1); e.preventDefault(); } if (e.key === 'ArrowDown') { bump(-1); e.preventDefault(); } });
   $('#sub').onclick = () => submitGuess();
   hint.textContent = spec.pick ? `only the ${spec.pick.name} ones · enter to submit` : 'enter to submit · arrow keys adjust';
   g.focus({ preventScroll: true });
@@ -508,7 +527,7 @@ addEventListener('pointerup', () => setPouring(false));
 addEventListener('pointercancel', () => setPouring(false));
 addEventListener('blur', () => setPouring(false));
 
-function submitGuess(fillTarget) {
+function submitGuess(timeUp) {
   if (phase === 'pour') {
     // Fill To: stop pouring, let the pile settle, then score the settled count (onSnap -> scoreRound)
     setPouring(false); phase = 'finishing';
@@ -517,21 +536,30 @@ function submitGuess(fillTarget) {
     return;
   }
   if (phase !== 'guess') return;
-  scoreRound(fillTarget ?? (parseInt($('#g')?.value) || 0));
+  const guess = parseInt($('#g')?.value) || 0;
+  if (guess <= 0 && !timeUp) {   // an empty box is a slip, not a guess: the clock is still running
+    const st = $('.stepper'); st.classList.remove('shake'); void st.offsetWidth; st.classList.add('shake');
+    $('#hint').textContent = 'type a number first'; $('#g').focus({ preventScroll: true });
+    return;
+  }
+  scoreRound(Math.max(0, guess));
 }
 function scoreRound(guess) {
   phase = 'counting';
+  const actual = spec.pick ? spec.answer : spec.count, isFill = mode === 'fill';
+  const pts = isFill ? score(actual, spec.target) : score(guess, actual);
+  // saved the moment it is locked in, so leaving during the count can't buy a second look at the same jar
+  const res = { guess, actual, pts };
+  if (mode !== 'practice') { res.t = snapPic(); results.push(res); keep.set(res, { src: spec.src, pile: latest }); }
+  if (mode === 'daily') saveDaily();
   countUp(() => {
-    const actual = spec.pick ? spec.answer : spec.count, isFill = mode === 'fill';
-    const pts = isFill ? score(actual, spec.target) : score(guess, actual);
-    results.push({ guess, actual, pts });
     chime(pts);
     const n = mode === 'daily' || isFill || mode === 'pick' ? 5 : 0;
     const last = n && results.length >= n;
     showOverlay(`<div><div class="k">${isFill ? 'YOU POURED' : 'THERE WERE'}</div><div class="big">${actual}</div>
       <div class="sub">${spec.pick ? `${askFor()} (of ${spec.count})` : ITEMS[spec.kind].name} · ${isFill ? `target ${spec.target}` : `you said ${guess || '—'}`} · ${react(pts)}</div><div class="pts">+${pts} pts</div>
       <button class="go" id="next">${last ? 'SEE TOTAL' : `NEXT JAR ${ICON.next}`}</button></div>`);
-    $('#next').onclick = () => { round++; if (last) finish(); else nextRound(); };
+    $('#next').onclick = () => { round++; if (last) showResults(); else nextRound(); };
     $('#next').focus();
   });
 }
@@ -553,50 +581,105 @@ function overUnder(more) {
 function countUp(done) {
   const drawn = Math.min(spec.count, mesh.count);
   const idx = spec.pick ? [...Array(drawn).keys()].filter(i => flags[i]) : [...Array(drawn).keys()];
-  const total = idx.length, start = performance.now(), dur = reduce ? 300 : 2200;
+  const total = idx.length, start = performance.now(), dur = reduce ? 300 : 2200, mine = gen;
   showOverlay(`<div><div class="k">COUNTING</div><div class="big" id="cnt">0</div></div>`);
   const pale = spec.pick ? new THREE.Color(spec.pick.hex).getHSL({}).l > 0.6 : ITEMS[spec.kind].light;
   const hi = new THREE.Color(pale ? spec.accent : '#ffffff');   // white things light up in the accent
   let shownN = 0, ended = false;
   const step = () => {
-    if (ended) return;
+    if (ended || mine !== gen) return;   // another jar was opened mid-count
     const k = Math.min(1, (performance.now() - start) / dur), n = Math.round(total * k);
     for (let i = shownN; i < n; i++) mesh.setColorAt(idx[i], hi);
     if (n > shownN) { mesh.instanceColor.needsUpdate = true; if (n % Math.max(1, Math.round(total / 25)) === 0) tick(1400); }
     shownN = n; const el = $('#cnt'); if (el) el.textContent = n;
     if (k < 1) { const tok = ++step.tok, go = () => { if (tok === step.tok) step(); }; requestAnimationFrame(go); setTimeout(go, 250); }   // timeout keeps it moving if rAF is paused
-    else { ended = true; for (let i = 0; i < drawn; i++) mesh.setColorAt(i, palette[i]); mesh.instanceColor.needsUpdate = true; setTimeout(done, 350); }
+    else { ended = true; for (let i = 0; i < drawn; i++) mesh.setColorAt(i, palette[i]); mesh.instanceColor.needsUpdate = true; setTimeout(() => { if (mine === gen) done(); }, 350); }
   };
   step.tok = 0; step();
 }
 function showOverlay(html) { const o = $('#overlay'); o.innerHTML = html; o.hidden = false; }
 
-function finish() {
-  const total = results.reduce((s, r) => s + r.pts, 0);
-  const pts = results.map(r => r.pts).join(' · ');
-  if (mode === 'daily') {
-    const first = !(dailyDone && dailyDone.date === today);
-    if (first) { store.set('daily', { date: today, total, results }); BP.report('jarful', { score: total, max: 500, label: `${total}/500` }); }
-    if (total > store.get('best', 0)) store.set('best', total);
-  }
-  const label = mode === 'daily' ? `DAILY No. ${dayNo}` : mode === 'pick' ? 'PICK OUT' : 'FILL TO';
-  let bestNote = '';
-  if (mode === 'pick') { const b = store.get('bestPick', 0); if (total > b) store.set('bestPick', total); bestNote = total > b && b ? ' · new best' : ` · best ${Math.max(b, total)}`; }
-  $('#lineFill').style.width = '100%';
-  showOverlay(`<div><div class="k">${label} · TOTAL</div><div class="big">${total}</div><div class="sub">/ 500${bestNote} ${squares(results)}</div>
-    <table>${results.map((r, i) => `<tr><td>Jar ${i + 1}</td><td>${mode === 'fill' ? `${r.actual} / ${r.guess}` : `${r.guess} vs ${r.actual}`}</td><td>${r.pts}</td></tr>`).join('')}</table>
-    <button class="go" id="share">COPY RESULT</button> <button class="go" id="again" style="background:#2a2a38;color:#fff">PRACTICE</button></div>`);
-  $('#share').onclick = () => navigator.clipboard?.writeText(`Jarful ${mode === 'daily' ? 'No. ' + dayNo : mode === 'pick' ? 'Pick Out' : 'Fill To'}: ${total}/500\nJars: ${pts}`).then(() => { $('#share').textContent = 'COPIED'; });
-  $('#again').onclick = () => setMode('practice');
+// ---------- end of a run: the total, and every jar to open again ----------
+const keep = new WeakMap();   // result -> { src, pile } for jars played in this visit (after a reload a Daily jar is poured again from its seed)
+const saveable = () => results.map(({ guess, actual, pts, t }) => ({ guess, actual, pts, t }));
+function saveDaily() {
+  if (results.length < 5) { store.set('dailyRun', { date: runDay, results: saveable() }); return; }
+  store.set('dailyRun', null);
+  const total = results.reduce((s, r) => s + r.pts, 0), was = store.get('daily', null);
+  if (was && was.date === runDay) return;   // already finished in another tab
+  store.set('daily', { date: runDay, total, results: saveable() });
+  dailyLog[runDay] = total;
+  for (const d of Object.keys(dailyLog).sort().slice(0, -400)) delete dailyLog[d];
+  store.set('dailyLog', dailyLog);
+  if (runDay === BP.today()) BP.report('jarful', { score: total, max: 500, label: `${total}/500` });
+  if (total > store.get('best', 0)) store.set('best', total);
 }
-function showDailySummary() {
-  drawDots(0);
-  newJar({ ...cfgFor(BP.rng(`jarful:${today}:4:${BP.deviceSeed()}`), 4), timed: false, summary: true });
-  const d = dailyDone;
-  showOverlay(`<div><div class="k">TODAY'S JARS · No. ${dayNo}</div><div class="big">${d.total}</div><div class="sub">/ 500 ${squares(d.results || [])}</div><div class="sub">New jars tomorrow. Keep counting in Practice, Over/Under or Fill To.</div>
-    <button class="go" id="again">PRACTICE</button></div>`);
-  $('#again').onclick = () => setMode('practice');
-  renderControls('dropping'); $('#hint').textContent = 'daily done';
+// small square picture of the jar as it stands, seen from the front
+function snapPic() {
+  try {
+    const cam = camera.clone(), t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * Math.min(1, cam.aspect);
+    const L = (dims.lift || 0) + (dims.bail ? dims.top * 0.6 : 0), half = Math.max((dims.Hv + L) / 2 + 0.7, dims.ext * 0.9), mid = new THREE.Vector3(0, (dims.Hv + L) * 0.48, 0);
+    cam.position.set(0, 0.35, 1).normalize().multiplyScalar(half / t + dims.ext / 2).add(mid);
+    cam.lookAt(mid); cam.updateMatrixWorld();
+    renderer.render(scene, cam);
+    const src = renderer.domElement, s = Math.min(src.width, src.height), c = document.createElement('canvas');
+    c.width = c.height = 132;
+    c.getContext('2d').drawImage(src, (src.width - s) / 2, (src.height - s) / 2, s, s, 0, 0, 132, 132);
+    return c.toDataURL('image/jpeg', 0.8);
+  } catch { return null; }
+}
+function setRes(on) { const c = $('#card'); if (c.classList.contains('res') !== on) { c.classList.toggle('res', on); resize(); } }
+const missed = r => (mode === 'fill' ? r.actual - r.guess : r.guess - r.actual);
+function howFar(r) {
+  const d = missed(r), said = mode === 'fill' ? `target ${r.guess}` : r.guess ? `you said ${r.guess}` : 'no guess';
+  return said + (mode !== 'fill' && !r.guess ? '' : d ? ` · ${Math.abs(d)} too ${d > 0 ? 'many' : 'few'}` : ' · exactly right');
+}
+let shown = -1;
+function openJar(i) {
+  const r = results[i], k = keep.get(r) || { src: dailySrc(i) };
+  shown = i;
+  document.querySelectorAll('.shelf button').forEach((b, n) => b.setAttribute('aria-pressed', String(n === i)));
+  const cfg = makeCfg(k.src);
+  Object.assign(cfg, { review: true, timed: false });
+  $('#cap').innerHTML = `<b>Pouring jar ${i + 1} again</b>`;
+  newJar(cfg, k.pile);
+}
+function onReviewed() {
+  const r = results[shown]; if (!r) return;
+  if (!keep.has(r)) keep.set(r, { src: spec.src, pile: latest });
+  $('#cap').innerHTML = `<b>${r.actual} ${askFor()}${spec.pick ? ` of ${spec.count}` : ''}</b>${howFar(r)} · ${r.pts} pts`;
+  if (!r.t && (r.t = snapPic())) {   // a day finished before jars had pictures
+    const pic = document.querySelectorAll('.shelf .pic')[shown]; if (pic) pic.innerHTML = `<img src="${r.t}" alt="">`;
+    const d = store.get('daily', null); if (mode === 'daily' && d && d.date === runDay) { d.results = saveable(); store.set('daily', d); }
+  }
+}
+function weekBars() {
+  return `<div class="week" role="list" aria-label="Your last seven Dailies">${[6, 5, 4, 3, 2, 1, 0].map(n => {
+    const d = dayBefore(runDay, n), has = d in dailyLog, v = dailyLog[d];
+    return `<div role="listitem" class="${has ? '' : 'none'} ${n ? '' : 'now'}" aria-label="${d}: ${has ? `${v} of 500` : 'not played'}">${has ? v : ''}<i style="height:${has ? 4 + Math.round(30 * v / 500) : 4}px"></i>${new Date(d + 'T00:00:00Z').toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' })}</div>`;
+  }).join('')}</div>`;
+}
+function showResults() {
+  const total = results.reduce((s, r) => s + r.pts, 0), daily = mode === 'daily', days = daily ? dailyStreak() : 0;
+  const name = daily ? `DAILY No. ${dayNo()}` : mode === 'pick' ? 'PICK OUT' : 'FILL TO';
+  let note = '';
+  if (mode === 'pick') { const b = store.get('bestPick', 0); if (total > b) store.set('bestPick', total); note = total > b && b ? ' · new best' : ` · best ${Math.max(b, total)}`; }
+  if (daily) note = ` · best ${Math.max(total, store.get('best', 0))}`;
+  round = 5; drawDots(5); $('#lineFill').style.width = '100%';
+  setRes(true);
+  $('#ask').textContent = name;
+  $('#timer').textContent = days > 1 ? `${days}-DAY STREAK` : daily ? 'NEW JARS TOMORROW' : ''; $('#timer').classList.remove('low');
+  const said = r => (mode === 'fill' ? `${r.actual} of ${r.guess}` : `${r.guess || '—'} / ${r.actual}`);
+  $('#controls').innerHTML = `<div class="tot"><b>${total}</b><span>/ 500${note}</span></div>
+    <div class="shelf" role="group" aria-label="Your five jars">${results.map((r, i) => `<button aria-label="Jar ${i + 1}: ${howFar(r).replace(/ · /g, ', ')}, ${r.pts} points. Look inside again"><span class="pic">${r.t ? `<img src="${r.t}" alt="">` : $('.logo').outerHTML}</span><span class="bar ${grade(r.pts)}"></span><b>${r.pts}</b>${said(r)}</button>`).join('')}</div>
+    ${daily ? weekBars() : ''}
+    <div class="pair"><button id="share">COPY RESULT</button><button id="again" class="solid">${daily ? 'PRACTICE' : 'PLAY AGAIN'}</button></div>`;
+  $('#hint').textContent = mode === 'fill' ? 'poured of target · tap a jar to look inside' : 'guess / real count · tap a jar to look inside';
+  document.querySelectorAll('.shelf button').forEach((b, i) => { b.onclick = () => openJar(i); });
+  $('#share').onclick = () => navigator.clipboard?.writeText(`Jarful ${daily ? 'No. ' + dayNo() : mode === 'pick' ? 'Pick Out' : 'Fill To'}: ${total}/500\nJars: ${results.map(r => r.pts).join(' · ')}${days > 1 ? `\n${days}-day streak` : ''}`).then(() => { $('#share').textContent = 'COPIED'; }, () => { $('#share').textContent = 'COULD NOT COPY'; });
+  $('#again').onclick = () => setMode(daily ? 'practice' : mode);
+  if (results.length) openJar(results.length - 1);
+  $('#share').focus({ preventScroll: true });
 }
 
 // ---------- sound ----------
@@ -620,11 +703,18 @@ const tick = (f = 900) => tone(f, 0.04, 'square', 0.03);
 const chime = pts => { tone(pts >= 70 ? 880 : pts >= 40 ? 660 : 300, 0.25, 'triangle', 0.08); if (pts >= 90) setTimeout(() => tone(1320, 0.3, 'triangle', 0.06), 110); };
 
 addEventListener('keydown', e => {
+  if (!$('#help').hidden) { if (e.key === 'Escape') closeHelp(); return; }
+  if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }   // holding Enter never runs on through the next screens
   if (e.code === 'Space' && mode === 'fill' && phase === 'pour' && !e.repeat) { setPouring(true); e.preventDefault(); }
   if (e.key === 'Enter' && !$('#overlay').hidden && $('#next')) { e.preventDefault(); if (!e.repeat) $('#next').click(); } // a held Enter must not skip the answer
 });
 addEventListener('keyup', e => { if (e.code === 'Space') setPouring(false); });
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-$('#helpOk').onclick = () => { $('#help').hidden = true; store.set('seenHelp', true); };
-if (!store.get('seenHelp', false)) $('#help').hidden = false;
-setMode(new URLSearchParams(location.search).get('mode') || 'daily');
+// The clock waits while the how-to is open, and a first visit only starts pouring once it is closed.
+let started = false;
+function start() { if (!started) { started = true; const m = new URLSearchParams(location.search).get('mode'); setMode(document.querySelector(`#modes [data-mode="${CSS.escape(m || '')}"]`) ? m : 'daily'); } }
+function openHelp() { setPouring(false); $('#help').hidden = false; $('#helpOk').focus({ preventScroll: true }); }
+function closeHelp() { $('#help').hidden = true; store.set('seenHelp', true); start(); const g = $('#g'); if (g && !g.disabled) g.focus({ preventScroll: true }); }
+$('#helpOk').onclick = closeHelp;
+$('#helpBtn').onclick = openHelp;
+if (store.get('seenHelp', false)) start(); else openHelp();
