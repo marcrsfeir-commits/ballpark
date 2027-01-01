@@ -23,6 +23,7 @@
     <canvas id="world" aria-label="Sandbox world. Drag to use the selected tool."></canvas>
     <div class="cellinfo" id="cellinfo" hidden></div>
     <div class="tip" id="tip"></div>
+    <div class="scenebar" id="scenebar" hidden></div>
     <div class="paused-badge" id="pausedBadge" hidden>PAUSED</div>
   </div>
 
@@ -61,8 +62,15 @@
 <div class="modal" id="settings" hidden>
   <div class="sheet" id="settingsBody" role="dialog" aria-modal="true" aria-label="Settings"></div>
 </div>
+<div class="modal" id="scenes" hidden>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="scenesTitle">
+    <div class="shead"><h2 id="scenesTitle">Scenes</h2><button class="btn" id="scenesClose" type="button">Close</button></div>
+    <div class="sgrid" id="sceneGrid"></div>
+  </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 <script src="../../shared/bp.js"></script>
+<script src="scenes.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

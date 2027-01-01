@@ -1834,14 +1834,25 @@
     for (let p = 0; p < pn; p++) if (PT[p] === METAL && PL[p] < 0) { const ex = ptr.x - PX[p], ey = ptr.y - PY[p], d = Math.hypot(ex, ey) || 1; if (d < R * 1.5) { PVX[p] += ex / d * .22; PVY[p] += ey / d * .22; } }
   }
   function pushUndo() {
-    undoStack.push({ w: W, h: H, g: g.slice(), d: dat.slice(), t: anyTint ? tint.slice() : null });
+    const copy = a => a.map(o => ({ ...o }));
+    undoStack.push({ w: W, h: H, g: g.slice(), d: dat.slice(), t: anyTint ? tint.slice() : null, scene, portalNext, frz: frzList.map(i => [i, frz[i]]),
+      creatures: copy(creatures), bodies: copy(bodies), turrets: copy(turrets), fans: copy(fans), portals: copy(portals), traps: copy(traps),
+      ragdolls: ragdolls.map(r => ({ ...r, p: copy(r.p) })), lost: stats.lost, infected: stats.infected });
     if (undoStack.length > 10) undoStack.shift();
   }
   function undo() {
     const s = undoStack.pop();
     if (!s || s.w !== W || s.h !== H) { undoStack.length = 0; return false; }
-    g.set(s.g); dat.set(s.d); if (s.t) tint.set(s.t); else tint.fill(0);
-    elec.fill(0); elecList.length = 0; pn = 0;
+    const was = scene, hid = barEl.hidden;
+    clearWorld(); // also stops whatever was still flying, falling or spinning
+    g.set(s.g); dat.set(s.d); if (s.t) { tint.set(s.t); anyTint = true; }
+    for (const [i, v] of s.frz) { frz[i] = v; frzList.push(i); }
+    creatures.push(...s.creatures); bodies.push(...s.bodies); turrets.push(...s.turrets); fans.push(...s.fans); portals.push(...s.portals); traps.push(...s.traps); ragdolls.push(...s.ragdolls);
+    for (const o of creatures) o.grabbed = false;
+    for (const o of bodies) o.grabbed = false;
+    for (const r of ragdolls) for (const p of r.p) p.held = false;
+    portalNext = s.portalNext; stats.lost = s.lost; stats.infected = s.infected;
+    setScene(s.scene); if (was === s.scene) barEl.hidden = hid;
     return true;
   }
   const MUT = [SAND, WATER, STONE, WOOD, OIL, LAVA, ICE, SNOW, SALT, ACID, DIRT, MUD, CLAY, HONEY, MERCURY, GOLD, COPPER, WAX, COAL, RUBBER, CRYSTAL, CONCRETE, SLIME, METAL, GLASS, PLANT, BRICK];
@@ -2842,7 +2853,7 @@
     store.set('used', [...stats.used]);
     if (window.Ballpark && (stats.used.size >= 3)) Ballpark.report('sandbox', { score: stats.used.size, max: TOOLS.length, label: `${stats.used.size}/${TOOLS.length} TOOLS` });
   }
-  const NOUNDO = { grab: 1, shoot: 1, eyedrop: 1, portal: 1 };
+  const NOUNDO = { grab: 1, shoot: 1, eyedrop: 1 };
   function onPress(quiet) {
     const x = ptr.x | 0, y = ptr.y | 0;
     if (!quiet) { ptr.ax = ptr.x; ptr.ay = ptr.y; markUsed(tool.id); if (!NOUNDO[tool.id]) pushUndo(); }
@@ -3455,7 +3466,7 @@
     settings: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>'),
   };
   const ctrlsEl = $('#ctrls');
-  const CTRLS = [['pause', 'Pause', 'Pause or resume (Space)'], ['step', 'Step', 'Advance one frame (.)'], ['slow', 'Slow-mo', 'Slow motion (Z)'], ['gravity', 'Gravity', 'Gravity: down, off, up (G)'], ['undo', 'Undo', 'Undo the last stroke (U or Ctrl+Z)'], ['heat', 'Heat', 'Temperature view (H)'], ['clear', 'Clear', 'Empty the world'], ['settings', 'Settings', 'Settings, world size, random world and save slots']];
+  const CTRLS = [['pause', 'Pause', 'Pause or resume (Space)'], ['step', 'Step', 'Advance one frame (.)'], ['slow', 'Slow-mo', 'Slow motion (Z)'], ['gravity', 'Gravity', 'Gravity: down, off, up (G)'], ['undo', 'Undo', 'Undo the last stroke (U or Ctrl+Z)'], ['heat', 'Heat', 'Temperature view (H)'], ['scenes', 'Scenes', 'Ready-made worlds (S)'], ['clear', 'Clear', 'Empty the world'], ['settings', 'Settings', 'Settings, world size, random world and save slots']];
   ctrlsEl.innerHTML = CTRLS.map(([id, label, title]) => `<button class="cbtn" type="button" data-c="${id}" title="${title}" aria-label="${title}"><span class="i"></span><span class="lbl">${label}</span></button>`).join('');
   const cbtn = id => ctrlsEl.querySelector(`[data-c="${id}"]`);
   function refreshCtrls() {
@@ -3469,6 +3480,7 @@
     cbtn('gravity').classList.toggle('on', gdir !== 1);
     cbtn('undo').querySelector('.i').innerHTML = CI.undo;
     cbtn('heat').querySelector('.i').innerHTML = CI.heat; cbtn('heat').classList.toggle('on', heatView);
+    cbtn('scenes').querySelector('.i').innerHTML = CI.scene; cbtn('scenes').classList.toggle('fresh', !store.get('scenesSeen', false));
     cbtn('clear').querySelector('.i').innerHTML = CI.clear;
     cbtn('settings').querySelector('.i').innerHTML = CI.settings;
     $('#pausedBadge').hidden = !paused;
@@ -3485,6 +3497,8 @@
       case 'slow': slow = !slow; break;
       case 'gravity': gdir = gdir === 1 ? 0 : gdir === 0 ? -1 : 1; showTip(gdir === 1 ? '<b>Gravity</b> normal.' : gdir === 0 ? '<b>Zero-G</b> things float where they are.' : '<b>Reversed</b> everything falls up.'); markUsed('gravity'); break;
       case 'scene': pushUndo(); clearWorld(); buildScene(); break;
+      case 'scenes': openScenes(); break;
+      case 'rebuild': if (scene) loadScene(scene.def.id); break;
       case 'random': pushUndo(); clearWorld(); genWorld(); showTip('<b>Random world.</b> Saplings will grow into trees.'); break;
       case 'clear': pushUndo(); clearWorld(); showTip('<b>Clear.</b> A blank lot. Paint something.'); break;
       case 'sound': muted = !muted; store.set('muted', muted); if (!muted) ensureAudio(); break;
@@ -3500,14 +3514,18 @@
     creatures.length = 0; bodies.length = 0; turrets.length = 0; wells.length = 0; bullets.length = 0; fx.length = 0; pn = 0; grab = null; elecList.length = 0; elec.fill(0);
     ragdolls.length = 0; fans.length = 0; portals.length = 0; twisters.length = 0; meteors.length = 0; boomQ.length = 0; rainT = 0; quakeT = 0; showerT = 0; beam = null;
     shells.length = 0; traps.length = 0; strikes.length = 0; clouds.length = 0; arcs.length = 0;
+    setScene(null);
   }
 
   addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input, textarea')) return;
     if (!$('#snap').hidden) { if (e.key === 'Escape') $('#snap').hidden = true; return; }
     if (!$('#settings').hidden) { if (e.key === 'Escape') $('#settings').hidden = true; return; }
+    if (!$('#scenes').hidden) { if (e.key === 'Escape') closeScenes(); return; }
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z') { control('undo'); e.preventDefault(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts alone
+    if (e.repeat && !/^[.[\]]$/.test(k)) { if (k === ' ') e.preventDefault(); return; }
     if (k === ' ') { control('pause'); e.preventDefault(); }
     else if (k === '.') control('step');
     else if (k === 'z') control('slow');
@@ -3515,6 +3533,8 @@
     else if (k === 'm') control('sound');
     else if (k === 'u') control('undo');
     else if (k === 'h') control('heat');
+    else if (k === 's') { control('scenes'); e.preventDefault(); }
+    else if (k === 'r') control('rebuild');
     else if (k === '[') setBrush(brush - 1);
     else if (k === ']') setBrush(brush + 1);
     else if (k === 'f') showFps = !showFps;
@@ -3577,6 +3597,92 @@
     stats.spawned = 0; stats.lost = 0; stats.deaths.length = 0; stats.infected = 0;
   }
 
+  // ---------- ready-made scenes (scenes.js) ----------
+  // `scene` = the one being played: its definition, which cells were built (and from what), and how many people it started with
+  let scene = null;
+  const SCENES = window.SANDLOT_SCENES || [];
+  const barEl = $('#scenebar'), scenesEl = $('#scenes');
+  function sceneKit(built) {
+    const put = (x, y, m, t) => {
+      x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const i = y * W + x; set(i, m, 0); if (t) { tint[i] = t; anyTint = true; }
+      if (on && m) built.set(i, m); else built.delete(i);
+    };
+    let on = false;
+    const kit = {
+      W, H, M: api.M, P: put,
+      R(x0, y0, x1, y1, m, t) { for (let y = y0 | 0; y <= (y1 | 0); y++) for (let x = x0 | 0; x <= (x1 | 0); x++) put(x, y, m, t); },
+      D(x, y, r, m, t) { disc(x, y, r, (i, cx, cy) => put(cx, cy, m, t)); },
+      hole(x0, y0, x1, y1) { kit.R(x0, y0, x1, y1, EMPTY); },
+      built(v) { on = v; },
+      at(x, y) { return x < 0 || y < 0 || x >= W || y >= H ? STONE : g[(y | 0) * W + (x | 0)]; },
+      beast(kind, x, y) { return makeCreature(kind, clamp(x | 0, 1, W - 2), clamp(y | 0, 1, H - 1)); },
+      man(x, y, rgb) { const c = kit.beast('walker', x, y); if (c && rgb) c.col = rgb; return c; },
+      body(kind, x, y) { return makeBody(kind, x, y); },
+    };
+    return kit;
+  }
+  function loadScene(id) {
+    pushUndo(); clearWorld();
+    if (gdir !== 1) gdir = 1;
+    if (id === 'yard') { buildScene(); showTip('<b>Starter yard.</b> A dune, a pond, a pier and a little oil.'); return; }
+    if (id === 'random') { genWorld(); showTip('<b>Random world.</b> Saplings will grow into trees.'); return; }
+    const def = SCENES.find(q => q.id === id); if (!def) return;
+    const built = new Map();
+    def.build(sceneKit(built));
+    stats.spawned = 0; stats.lost = 0; stats.deaths.length = 0; stats.infected = 0;
+    setScene({ def, w: W, h: H, idx: Uint32Array.from(built.keys()), mat: Uint8Array.from(built.values()) });
+    showTip(`<b>${def.name}.</b> ${def.blurb}`);
+  }
+  function standing() { // share of the built cells still in place, or -1 when the world was resized under it
+    if (!scene || scene.w !== W || scene.h !== H || !scene.idx.length) return -1;
+    let n = 0; const { idx, mat } = scene;
+    for (let k = 0; k < idx.length; k++) if (g[idx[k]] === mat[k]) n++;
+    return n / idx.length;
+  }
+  function setScene(sc) {
+    const same = sc && scene && sc.def === scene.def;
+    scene = sc;
+    barEl.hidden = !sc;
+    if (!sc || same) return;
+    barEl.innerHTML = `<div class="sb-top"><button type="button" class="sb-name" data-sb="more" title="Show or hide the suggested tools">${sc.def.name}</button><span class="sb-std" id="sbStd"></span>
+      <button type="button" class="sb-btn" data-sb="rebuild" title="Put everything back (R)">Rebuild</button>
+      <button type="button" class="sb-btn sb-x" data-sb="hide" aria-label="Hide this panel" title="Hide this panel">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>
+      <div class="sb-try"><span>Try</span>${sc.def.tries.map(t => `<button type="button" class="sb-btn" data-try="${t}">${toolById[t].name}</button>`).join('')}</div>`;
+    barEl.classList.remove('mini');
+    refreshSceneBar();
+  }
+  cvs.addEventListener('pointerdown', () => barEl.classList.add('mini')); // small screens fold the panel once play starts
+  function refreshSceneBar() {
+    if (!scene || barEl.hidden) return;
+    const s = standing(), el = $('#sbStd');
+    const txt = s < 0 ? '' : s < .02 ? 'Flattened' : `${s > .995 ? 100 : Math.min(99, Math.round(s * 100))}% standing`;
+    if (el.textContent !== txt) el.textContent = txt;
+    for (const b of barEl.querySelectorAll('[data-try]')) b.classList.toggle('on', b.dataset.try === tool.id);
+  }
+  barEl.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    ensureAudio();
+    if (b.dataset.try) { selectTool(b.dataset.try); refreshSceneBar(); }
+    else if (b.dataset.sb === 'rebuild') control('rebuild');
+    else if (b.dataset.sb === 'more') barEl.classList.toggle('mini');
+    else barEl.hidden = true;
+    b.blur(); // so Space stays pause
+  });
+  function openScenes() {
+    const tiles = [...SCENES, { id: 'yard', name: 'Starter yard', blurb: 'A dune, a pond and a pier.' }, { id: 'random', name: 'Random world', blurb: 'Hills, caves and ore. New every time.' }];
+    $('#sceneGrid').innerHTML = tiles.map(t => `<button type="button" class="stile" data-scene="${t.id}"><img src="scenes/${t.id}.webp" width="240" height="135" alt="" loading="lazy"><b>${t.name}</b><span>${t.blurb}</span></button>`).join('');
+    scenesEl.hidden = false; store.set('scenesSeen', true);
+    scenesEl.querySelector('.sheet').scrollTop = 0;
+    $('#scenesClose').focus({ preventScroll: true });
+  }
+  function closeScenes() { scenesEl.hidden = true; if (document.activeElement) document.activeElement.blur(); }
+  scenesEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-scene]');
+    if (b) { closeScenes(); ensureAudio(); loadScene(b.dataset.scene); refreshCtrls(); }
+    else if (e.target === scenesEl || e.target.closest('#scenesClose')) closeScenes();
+  });
+
   // ---------- sizing ----------
   const SIZE_K = { S: 1.45, M: 1, L: .72 };
   function fit() {
@@ -3603,7 +3709,8 @@
   function saveSlot(n) {
     try {
       const o = { v: 1, w: W, h: H, t: Date.now(), c: encodeWorld(),
-        cr: creatures.map(c => [c.kind, +c.x.toFixed(1), +c.y.toFixed(1), c.zombie ? 1 : 0]), bd: bodies.map(b => [b.kind, +b.x.toFixed(1), +b.y.toFixed(1)]), fn: fans.map(f => [f.x, f.y, f.dir]) };
+        cr: creatures.map(c => [c.kind, +c.x.toFixed(1), +c.y.toFixed(1), c.zombie ? 1 : 0]), bd: bodies.map(b => [b.kind, +b.x.toFixed(1), +b.y.toFixed(1)]), fn: fans.map(f => [f.x, f.y, f.dir]), tu: turrets.map(t => [t.x, t.y]) };
+      if (anyTint) { const tn = []; for (let i = 0; i < N;) { const v = tint[i]; let n = 1; while (i + n < N && tint[i + n] === v) n++; tn.push(v, n); i += n; } o.tn = tn; }
       localStorage.setItem(slotKey(n), JSON.stringify(o));
       return true;
     } catch { return false; }
@@ -3623,10 +3730,12 @@
       for (const [k, x, y, z] of o.cr || []) { const c = makeCreature(k, Math.floor(x), Math.floor(y) + dy); if (c && z) { c.zombie = true; c.inf = 200; } }
       for (const [k, x, y] of o.bd || []) makeBody(k, x, y + dy);
       for (const [x, y, d] of o.fn || []) fans.push({ x, y: y + dy, dir: d });
+      for (const [x, y] of o.tu || []) turrets.push({ x, y: y + dy, a: -Math.PI / 2 });
+      if (o.tn) { let p = 0; for (let k = 0; k + 1 < o.tn.length; k += 2) { const v = o.tn[k], e = p + o.tn[k + 1]; if (v) for (; p < e; p++) { const nx = p % o.w, ny = ((p / o.w) | 0) + dy; if (nx < W && ny >= 0 && ny < H) tint[ny * W + nx] = v; } p = e; } anyTint = true; }
       return true;
     } catch { return false; }
   }
-  function slotLabel(n) { const o = readSlot(n); return o ? `${o.w} x ${o.h}, ${new Date(o.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'empty'; }
+  function slotLabel(n) { const o = readSlot(n); return o ? `${o.w} x ${o.h}, ${new Date(o.t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'empty'; }
   function setSize(m) { sizeMode = SIZE_K[m] ? m : 'M'; store.set('size', sizeMode); fit(); }
   function settingsHtml() {
     const tg = (id, label, on) => `<button class="btn tg${on ? ' on' : ''}" type="button" data-set="${id}" aria-pressed="${on}">${label}</button>`;
@@ -3640,7 +3749,7 @@
       <div class="srow"><label for="ramt">Per spawn</label><input type="range" id="ramt" min="1" max="10" step="1" value="${rapidAmt}"><b id="ramtVal">${rapidAmt}</b></div>
       <div class="srow"><label for="rspd">Launch speed</label><input type="range" id="rspd" min="0" max="10" step="1" value="${rapidSpd}"><b id="rspdVal">${rapidSpd ? rapidSpd : 'Off'}</b></div>
       <div class="srow wrap">${tg('nolimit', 'No spawn limits', noLimit)}${tg('rleft', 'Rapid spawn on tap / left click too', rapidLeft)}</div>
-      <div class="srow wrap"><button class="btn" type="button" data-act="random">Random world</button><button class="btn" type="button" data-act="scene">Demo scene</button><button class="btn" type="button" data-act="snap">Snapshot</button></div>
+      <div class="srow wrap"><button class="btn" type="button" data-act="scenes">Scenes</button><button class="btn" type="button" data-act="snap">Snapshot</button></div>
       <h3>World slots</h3>
       ${[1, 2, 3].map(n => `<div class="slot"><span>Slot ${n}: <em id="slotl${n}">${slotLabel(n)}</em></span><button class="btn" type="button" data-save="${n}">Save</button><button class="btn" type="button" data-load="${n}">Load</button></div>`).join('')}
       <div class="btns"><button class="btn primary" type="button" data-act="close">Done</button></div>`;
@@ -3767,7 +3876,7 @@
     fpsN++;
     if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; api.fps = fps; }
     if (now - hudT > 250) {
-      hudT = now;
+      hudT = now; refreshSceneBar();
       let alive = 0, inf = 0, dead = 0;
       for (const c of creatures) { if (c.st === 'ok') { alive++; if (c.inf) inf++; } else dead++; }
       hudEl.innerHTML = `<b>${alive}</b> alive${inf ? ` · <span class="inf">${inf} infected</span>` : ''}${stats.lost ? ` · <span class="bad">${stats.lost} lost</span>` : ''}${showFps ? ` · ${fps} fps · ${W}x${H}` : ''}`;
@@ -3794,7 +3903,7 @@
     count(t) { let n = 0; for (let i = 0; i < N; i++) if (g[i] === t) n++; return n; },
     countIn(t, x0, y0, x1, y1) { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (g[y * W + x] === t) n++; return n; },
     fill(t, x0, y0, x1, y1) { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (x >= 0 && y >= 0 && x < W && y < H) set(y * W + x, t); },
-    setTool: selectTool, setBrush, control, clear: clearWorld, scene: buildScene,
+    setTool: selectTool, setBrush, control, clear: clearWorld, scene: buildScene, loadScene, standing, SCENES,
     creatures, bodies, turrets, wells, bullets, stats,
     get gravity() { return gdir; }, get paused() { return paused; }, get slow() { return slow; },
     makeCreature, makeBody, explode, nuke, lightning,

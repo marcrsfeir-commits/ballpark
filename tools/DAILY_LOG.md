@@ -495,3 +495,15 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - JARFUL: "how full" hint after the answer (a full one of these holds about N) to help people learn to estimate.
 - JARFUL: Pick Out Daily; Over/Under and Practice jars can't be reopened.
+
+## 2027-01-01 (Fri) - SANDLOT: eight scenes to wreck and rebuild, and an Undo that brings people back
+- **Scenes** (new button, or S): Castle, City block, The dam, Volcano, Laboratory, Gold mine, Frozen lake, Pirate ship, plus the starter yard and a random world, each with a real picture. `games/sandbox/scenes.js` draws them in code for any world size. A small panel shows how much is still standing, Rebuild (R), and three tools to try; on small screens it folds once you start playing (tap the name to open it).
+- **Bug: Undo only brought back the terrain.** Clear then Undo lost every person and object, and all paint colours. It now restores people, things, turrets, traps, fans and portals, and stops whatever was still flying. Portals can be undone too.
+- Save slots now keep paint colours and turrets, and show the day as well as the time. Old saves still load.
+- Holding a shortcut key no longer flips it back and forth; Ctrl/Alt shortcuts are left to the browser. Phones: "Life + things" tab no longer cut off, counter no longer over the logo at 320 px, control bar on one line sideways.
+- The suggested tools were picked by measuring about 35 tools on every scene: the first picks (tornado, lightning, freeze...) hardly changed anything.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr): sl-sheet.mjs = every scene at 7 world sizes (95x92 to 630x196) left alone for 20 s: nothing falls down, apart from the lake ice thinning by about 5%. sl-scenes.mjs <desk|phone|small|land> = 20+ checks with real clicks/taps at 1280x860, 375x812, 320x568, 812x375 (phones at 6x CPU throttle): all pass, 0 console errors, no horizontal scroll; BALLPARK pill covers nothing (pill-hook). Frames 4-9 ms at 6x throttle; opens offline with all pictures (sl-off.mjs); hub note at both widths. Not checked: a real phone, sound by ear, turrets in save slots.
+
+### Ideas
+- SANDLOT: a score for scenes ("flattened with 3 shots"); house walls hold the dam's water back, so the far village stays dry on wide screens; trees drink flood water and turn into beanstalks.
+- SANDLOT: after changing scenes.js, rerun sl-thumb.mjs (makes the pictures) and sl-sheet.mjs.
