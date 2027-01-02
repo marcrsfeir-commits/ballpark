@@ -1,13 +1,15 @@
 // NAPKIN — three Fermi estimates a day. Ratio scoring, simulated crowd histogram, archive.
 import { QUESTIONS } from './questions.js';
+import { WORKING, stepsFor, total } from './working.js';
 
 const BP = window.Ballpark;
 const store = BP.store('napkin');
 const EPOCH = '2026-09-01';
 const COLORS = ['#f0533f', '#5263f2', '#22c96f'];
 const app = document.getElementById('app');
-const today = BP.dayNumber(EPOCH);
-let day = today, qi = 0, state = null, calcOpen = false;
+let today = BP.dayNumber(EPOCH);
+let day = today, qi = 0, state = null, tool = ''; // tool: '' | 'calc' | 'napkin'
+let review = false; // looking back at a round from the results
 
 // ---------- data ----------
 // Day n's 3 questions are picked on this device from the ones it has seen least (newest additions first),
@@ -23,7 +25,9 @@ function questionsFor(n) {
     const idx = QUESTIONS.map((_, i) => i);
     for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
     idx.sort((a, b) => (seen[a] || 0) - (seen[b] || 0) || (b >= NEW_FROM) - (a >= NEW_FROM));
-    set = idx.slice(0, 3);
+    // at least two of the three can be worked out step by step, not just known
+    const worked = idx.filter(i => WORKING[i]).slice(0, 2), other = idx.find(i => !worked.includes(i));
+    set = [...worked, other].sort((a, b) => idx.indexOf(a) - idx.indexOf(b));
     for (const i of set) seen[i] = ++tick;
     store.set('qseen', seen); store.set('qtick', tick); store.set('set:' + n, set);
   }
@@ -110,7 +114,54 @@ function answerOf(q, ans) {
   return Math.abs(a / q.a - 1) < 1e-6 ? q.a : +a.toPrecision(6);
 }
 
+// ---------- the napkin ----------
+const OPS = ['×', '÷', '+', '−'], MAX_LINES = 7;
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sum3 = n => say(+n.toPrecision(3)); // a napkin total is never more precise than this
+// your own lines: { op, num: what you typed, what: your note }
+const readLines = lines => lines.map(l => ({ ...l, n: parseGuess(l.num) })).filter(l => l.n > 0);
+function paper(title, steps, unit, note, cls = '') {
+  const t = total(steps), rows = steps.map((s, i) => `<li style="--i:${i}"><span class="op">${i ? s.op : ''}</span><b>${esc(s.num)}</b> ${esc(s.what)}</li>`).join('');
+  const sum = steps.length && isFinite(t) ? `<p class="sum" style="--i:${steps.length}">≈ ${sum3(t)} <small>${unit}</small></p>` : '';
+  return `<div class="paper ${cls}"><h3>${title}</h3>${rows ? `<ol>${rows}</ol>` : ''}${sum}${note ? `<p class="note" style="--i:${steps.length + 1}">${note}</p>` : ''}</div>`;
+}
+
+// The napkin you write on. Every change fills in the guess, and it is kept if you leave and come back.
+function drawNapkin(box, inp, update) {
+  const unit = questionsFor(day)[qi].unit;
+  const old = store.get('draft', null), mine = old && old.day === day && old.qi === qi && Array.isArray(old.lines) ? old.lines : [];
+  const lines = mine.length ? mine : [{ op: '×', num: '', what: '' }, { op: '×', num: '', what: '' }];
+  const keep = () => store.set('draft', { day, qi, lines: lines.filter(l => l.num || l.what) });
+  box.innerHTML = `<div class="paper mine"><h3>Work it out</h3><ol></ol><p class="sum" aria-live="polite"></p></div>`;
+  const ol = box.querySelector('ol'), sum = box.querySelector('.sum');
+  const settle = typed => {
+    const good = readLines(lines), t = total(good);
+    ol.querySelectorAll('li').forEach((li, i) => li.classList.toggle('bad', !!lines[i].num.trim() && !(parseGuess(lines[i].num) > 0)));
+    const ok = good.length > 0 && isFinite(t) && t > 0;
+    sum.innerHTML = ok ? `= ${say(+t.toPrecision(6))} <small>${unit}</small>` : '<small>Break it into pieces you can guess.</small>';
+    if (typed && ok) { inp.value = t >= 1e15 ? t.toExponential(3).replace('e+', 'e') : fmt(t); update(); }
+  };
+  const addRow = i => {
+    const l = lines[i], li = document.createElement('li');
+    li.innerHTML = `${i ? `<button class="op" aria-label="Times, divide, plus or minus">${l.op}</button>` : '<span class="op"></span>'}<input class="num" inputmode="text" autocomplete="off" maxlength="16" aria-label="Number ${i + 1}" placeholder="${i ? 'number' : '8 billion'}"><input class="what" autocomplete="off" maxlength="32" aria-label="What number ${i + 1} is" placeholder="${i ? 'of what?' : 'people on Earth'}">`;
+    const num = li.querySelector('.num'), what = li.querySelector('.what'), op = li.querySelector('button.op');
+    num.value = l.num; what.value = l.what;
+    num.oninput = () => { l.num = num.value; grow(); settle(true); keep(); };
+    what.oninput = () => { l.what = what.value; grow(); keep(); };
+    if (op) op.onclick = () => { l.op = OPS[(OPS.indexOf(l.op) + 1) % OPS.length]; op.textContent = l.op; settle(true); keep(); };
+    const onward = (e, next) => { if (e.key !== 'Enter') return; e.preventDefault(); if (!e.repeat) next(); };
+    num.onkeydown = e => onward(e, () => l.num.trim() ? what.focus() : document.getElementById('lock').focus());
+    what.onkeydown = e => onward(e, () => (ol.children[i + 1]?.querySelector('.num') || document.getElementById('lock')).focus());
+    ol.append(li);
+  };
+  const grow = () => { const l = lines[lines.length - 1]; if ((l.num || l.what) && lines.length < MAX_LINES) { lines.push({ op: '×', num: '', what: '' }); addRow(lines.length - 1); } };
+  lines.forEach((_, i) => addRow(i));
+  grow(); settle(false);
+  return ol.querySelector('.num');
+}
+
 // ---------- views ----------
+const PEN_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.8z"/><path d="M14 6.5l3.2 3.2"/></svg>';
 const CALC_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg>';
 function header(q) {
   const qs = [0, 1, 2].map(i => `<span class="${i === qi ? 'on' : state.answers[i] ? 'done' : ''}">Q${i + 1} ${state.answers[i] ? tierMark(state.answers[i].ratio) : '○'}</span>`).join('');
@@ -122,7 +173,7 @@ function render(fresh = false) {
   cancelAnimationFrame(raf);
   const qsDay = questionsFor(day);
   document.documentElement.style.setProperty('--c', COLORS[Math.min(qi, 2)]);
-  if (qi >= 3) return renderFinal(qsDay);
+  if (qi >= 3) { review = false; return renderFinal(qsDay); }
   const q = qsDay[qi], ans = state.answers[qi];
   return ans ? renderResult(q, ans, fresh) : renderQuestion(q);
 }
@@ -132,8 +183,8 @@ function renderQuestion(q) {
     <div class="qtext ${q.e ? 'has-pic' : ''}">${q.e ? `<div class="polaroid" aria-hidden="true">${BALLPARK_PIC(q.e, 'bp-pic big', q.unit)}</div>` : ''}${q.q}</div>
     <label class="field"><input id="guess" inputmode="decimal" autocomplete="off" placeholder="your guess" aria-label="Your guess"><span class="unit">${q.unit}</span></label>
     <div class="preview" id="preview"></div>
-    <div class="row"><button class="calcbtn" id="calcBtn" title="Calculator" aria-label="Calculator">${CALC_ICON}</button><button class="lock" id="lock">LOCK IT IN</button></div>
-    <div id="calc"></div></section>`;
+    <div id="tool"></div>
+    <div class="row"><div class="tools"><button class="penbtn" id="penBtn">${PEN_ICON} NAPKIN</button><button class="calcbtn" id="calcBtn" title="Calculator" aria-label="Calculator">${CALC_ICON}</button></div><button class="lock" id="lock">LOCK IT IN</button></div></section>`;
   const inp = document.getElementById('guess'), prev = document.getElementById('preview'), lock = document.getElementById('lock');
   const update = () => {
     const raw = inp.value, n = parseGuess(raw);
@@ -152,21 +203,32 @@ function renderQuestion(q) {
     if (!e.repeat) submit();
   });
   lock.onclick = submit;
-  document.getElementById('calcBtn').onclick = () => { calcOpen = !calcOpen; drawCalc(inp, update); };
-  if (calcOpen) drawCalc(inp, update);
+  const box = document.getElementById('tool');
+  const showTool = focus => {
+    box.innerHTML = '';
+    for (const [id, t] of [['penBtn', 'napkin'], ['calcBtn', 'calc']]) document.getElementById(id).setAttribute('aria-expanded', tool === t);
+    const first = tool === 'napkin' ? drawNapkin(box, inp, update) : tool === 'calc' ? drawCalc(box, inp, update, () => { tool = ''; showTool(); inp.focus(); }) : inp;
+    if (focus) first.focus();
+  };
+  document.getElementById('penBtn').onclick = () => { tool = tool === 'napkin' ? '' : 'napkin'; showTool(true); };
+  document.getElementById('calcBtn').onclick = () => { tool = tool === 'calc' ? '' : 'calc'; showTool(true); };
+  const draft = store.get('draft', null); // came back to a half-written napkin
+  if (draft && draft.day === day && draft.qi === qi && draft.lines?.length) tool = 'napkin';
+  showTool();
   inp.focus();
   function submit() {
     const n = parseGuess(inp.value);
     if (!isFinite(n) || n <= 0) { prev.textContent = 'type a number first'; return; }
     const ratio = n / q.a;
     state.answers[qi] = { guess: n, ratio, pts: pointsFor(ratio) };
-    save(); calcOpen = false; render(true);
+    const d = store.get('draft', null), lines = d && d.day === day && d.qi === qi ? readLines(d.lines || []) : [];
+    if (lines.length > 1) state.answers[qi].w = lines.map(l => [l.op, l.num.trim(), l.what.trim()]);
+    store.set('draft', null);
+    save(); tool = ''; render(true);
   }
 }
 
-function drawCalc(inp, update) {
-  const box = document.getElementById('calc');
-  if (!calcOpen) { box.innerHTML = ''; return; }
+function drawCalc(box, inp, update, close) {
   box.innerHTML = `<div class="calc"><input id="expr" placeholder="e.g. 70*60*24" aria-label="Calculator"><div class="keys">${
     ['7', '8', '9', '÷', '(', '4', '5', '6', '×', ')', '1', '2', '3', '−', '^', '0', '.', '=', '+', 'C'].map(k => `<button data-k="${k}">${k}</button>`).join('')
   }<button class="use" data-k="use">use as guess</button></div></div>`;
@@ -180,11 +242,11 @@ function drawCalc(inp, update) {
     const k = b.dataset.k;
     if (k === 'C') ex.value = '';
     else if (k === '=') { const v = evalExpr(); ex.value = isFinite(v) ? String(+v.toPrecision(12)) : 'error'; }
-    else if (k === 'use') { const v = evalExpr(); if (isFinite(v)) { inp.value = String(Math.round(v * 100) / 100); update(); calcOpen = false; drawCalc(inp, update); inp.focus(); } }
+    else if (k === 'use') { const v = evalExpr(); if (isFinite(v)) { inp.value = String(Math.round(v * 100) / 100); update(); close(); } }
     else ex.value += k;
   });
   ex.addEventListener('keydown', e => { if (e.key === 'Enter') { const v = evalExpr(); if (isFinite(v)) ex.value = String(+v.toPrecision(12)); } });
-  ex.focus();
+  return ex;
 }
 
 function renderResult(q, ans, fresh) {
@@ -198,21 +260,24 @@ function renderResult(q, ans, fresh) {
   const pos = x => Math.min(99, Math.max(1, (x - lo) / (hi - lo) * 100));
   // when the two tags would overlap, push Answer and You to opposite sides of their lines
   const pa = pos(la), pg = pos(Math.log10(ans.guess)), near = Math.abs(pa - pg) < 14, youRight = pg >= pa;
+  const steps = A === q.a ? stepsFor(q.id) : []; // corrected since: the old sum would not match
+  const wrote = (ans.w || []).map(([op, num, what]) => ({ op, num, what, n: parseGuess(num) }));
+  const note = (A === q.a ? '' : `This answer was updated after you played. It is now ${say(q.a)} ${q.unit}. `) + q.n;
   const side = r => near ? (r ? ' class="r"' : ' class="l"') : '';
   app.innerHTML = `<section class="card result">${header(q)}
     <p class="asked">${q.q}</p>
     <div class="panels"><div class="panel"><small>YOU GUESSED</small><b>${say(ans.guess)}</b><em>${q.unit}</em></div>
       <div class="panel ans"><small>ANSWER</small><b id="ansNum">${say(A)}</b><em>${q.unit}</em></div></div>
     <div class="verdict"><div><small>YOU LANDED</small><div class="ratio">${v}</div><div class="rlabel">${label}</div>
-      <div class="closer">closer than ${closer}% of players · +${ans.pts} pts</div></div>
-      <div><small>HOW EVERYONE GUESSED</small><div class="hist">${bins.map((b, i) => `<i style="height:${Math.max(3, b / max * 100)}%;animation-delay:${i * 18}ms"></i>`).join('')}
+      <div class="closer">closer than ${closer}% of the crowd · +${ans.pts} pts</div></div>
+      <div><small>HOW A CROWD GUESSES</small><div class="hist">${bins.map((b, i) => `<i style="height:${Math.max(3, b / max * 100)}%;animation-delay:${i * 18}ms"></i>`).join('')}
         <div class="mark answer" id="ansMark" style="left:${pa}%"><span${side(!youRight)}>Answer</span></div><div class="mark" style="left:${pg}%"><span${side(youRight)}>You</span></div></div>
-        <div class="axis"><span>${short(10 ** lo)}</span><span>${short(A)}</span><span>${short(10 ** hi)}</span></div><div class="sim">simulated crowd</div></div></div>
-    <details><summary>NAPKIN MATH</summary><p>${A === q.a ? '' : `This answer was updated after you played. It is now ${say(q.a)} ${q.unit}. `}${q.n}</p></details>
-    <div class="next"><button class="lock ready" id="next">${qi < 2 ? `QUESTION ${qi + 2} →` : 'SEE RESULTS →'}</button></div></section>`;
+        <div class="axis"><span>${short(10 ** lo)}</span><span>${short(A)}</span><span>${short(10 ** hi)}</span></div><div class="sim">the crowd is simulated</div></div></div>
+    <div class="papers${wrote.length ? ' two' : ''}">${wrote.length ? paper('Your napkin', wrote, q.unit, '', 'yours') : ''}${paper(steps.length ? 'One way to do it' : 'Good to know', steps, q.unit, note, 'ours')}</div>
+    <div class="next"><button class="lock ready" id="next">${review ? 'BACK TO RESULTS' : qi < 2 ? `QUESTION ${qi + 2} →` : 'SEE RESULTS →'}</button></div></section>`;
   const nextBtn = document.getElementById('next');
-  nextBtn.onclick = () => { qi++; render(); };
-  nextBtn.onkeydown = e => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }; // a held Enter must not run on
+  nextBtn.onclick = () => { const back = review ? qi : -1; qi = review ? 3 : qi + 1; render(); scrollTo(0, 0); if (back >= 0) app.querySelector(`[data-round="${back}"]`)?.focus({ preventScroll: true }); };
+  nextBtn.onkeydown = e => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); else if (e.key === 'Escape' && review) nextBtn.click(); }; // a held Enter must not run on
   nextBtn.focus({ preventScroll: true });
   if (fresh) reveal(ans, A, pg, pa, tierOf(ans.ratio));
 }
@@ -248,21 +313,49 @@ function renderFinal(qsDay) {
   const total = state.answers.reduce((s, a) => s + a.pts, 0), line = state.answers.map(a => tierMark(a.ratio)).join('');
   if (!state.done) {
     state.done = true; save();
-    if (day === today) BP.report('napkin', { score: total, max: 300, label: `${total}/300` });
+    if (day === BP.dayNumber(EPOCH)) BP.report('napkin', { score: total, max: 300, label: `${total}/300` });
     const st = store.get('stats', { days: 0, spot: 0, sumLog: 0, n: 0 });
     if (day > 0) st.days++; for (const a of state.answers) { st.n++; st.sumLog += Math.abs(Math.log10(a.ratio)); if (Math.max(a.ratio, 1 / a.ratio) <= 1.1) st.spot++; }
     store.set('stats', st);
   }
   app.innerHTML = `<section class="card final"><div class="head"><span>Napkin</span><span class="tiers">${line}</span><span>${day < 0 ? bonusLabel(day) : 'No. ' + String(day).padStart(3, '0')}</span></div>
     <h2>${total} / 300</h2><div>${total >= 240 ? 'Human calculator.' : total >= 170 ? 'Solid napkin work.' : total >= 100 ? 'In the right ballpark.' : 'Wild guesses — that\'s half the fun.'}</div>
-    <div class="rows">${qsDay.map((q, i) => { const a = state.answers[i], t = ratioText(a.ratio); return `<div><span>${tierMark(a.ratio)}</span><span>${q.q}<small>You said <b>${say(a.guess)}</b> · real <b>${say(answerOf(q, a))}</b> ${q.unit}</small></span><b>${t.v}</b></div>`; }).join('')}</div>
+    <div class="rows">${qsDay.map((q, i) => { const a = state.answers[i], t = ratioText(a.ratio); return `<button data-round="${i}" aria-label="Look again at question ${i + 1}"><span>${tierMark(a.ratio)}</span><span>${q.q}<small>You said <b>${say(a.guess)}</b> · real <b>${say(answerOf(q, a))}</b> ${q.unit}</small></span><b>${t.v}</b></button>`; }).join('')}</div><p class="hint">Tap a question to see its napkin again.</p>${day > 0 ? week() : ''}
     <div class="btns"><button class="solid" id="more">3 MORE QUESTIONS</button><button id="share">COPY RESULT</button><button id="arch">PLAY THE ARCHIVE</button><a href="../../index.html">BALLPARK</a></div></section>`;
+  app.querySelectorAll('[data-round]').forEach(b => b.onclick = () => { qi = Number(b.dataset.round); review = true; render(); scrollTo(0, 0); });
   document.getElementById('share').onclick = () => {
     const text = `Napkin ${day < 0 ? bonusLabel(day) : 'No. ' + day} · ${total}/300\n${state.answers.map((a, i) => `Q${i + 1} ${ratioText(a.ratio).v} (${TIER_NAMES[tierOf(a.ratio)]})`).join('\n')}`;
     navigator.clipboard?.writeText(text).then(() => toast('Copied!'), () => toast('Copy failed'));
   };
   document.getElementById('arch').onclick = () => openMenu('archive');
   document.getElementById('more').onclick = () => { const b = store.get('bonusN', 0) + 1; store.set('bonusN', b); openDay(-b); };
+}
+
+// last seven days as bars, and how many in a row are finished
+function week() {
+  const score = n => { const s = n > 0 ? load(n) : {}; return s.done ? s.answers.reduce((t, a) => t + a.pts, 0) : null; };
+  let run = 0;
+  for (let n = score(today) == null ? today - 1 : today; n > 0 && score(n) != null; n--) run++;
+  const bars = Array.from({ length: 7 }, (_, i) => today - 6 + i).map(n => {
+    const s = score(n), d = BP.dateForDay(n, EPOCH);
+    return `<div class="${n === day ? 'on' : ''}" title="${d.toLocaleDateString('en-GB', { weekday: 'long' })}: ${s == null ? 'not played' : s + ' of 300'}"><b>${s == null ? '' : s}</b><i class="${s == null ? 'none' : ''}" style="height:${s == null ? 3 : Math.max(4, s / 300 * 46)}px"></i><small>${d.toLocaleDateString('en-GB', { weekday: 'narrow' })}</small></div>`;
+  }).join('');
+  return `<div class="week"><div class="bars">${bars}</div><p>${run > 1 ? `<b>${run}</b> days in a row` : 'Your last seven days'}</p></div>`;
+}
+
+// every round saved on this device: how close, and which way you lean
+function habits() {
+  const all = [];
+  for (let n = 1 - 1 - store.get('bonusN', 0); n <= today; n++) if (n) load(n).answers.forEach(a => a && a.ratio > 0 && all.push(a.ratio));
+  if (!all.length) return '<p>Play a question and your habits show up here.</p>';
+  const tiers = [0, 0, 0, 0, 0]; all.forEach(r => tiers[tierOf(r)]++);
+  const logs = all.map(Math.log10).sort((a, b) => a - b), mid = logs.length >> 1, lean = 10 ** (logs.length % 2 ? logs[mid] : (logs[mid - 1] + logs[mid]) / 2);
+  const most = Math.max(...tiers), names = ['Spot on', 'Within 1.5×', 'Within 3×', 'Within 10×', 'Further'];
+  const says = all.length < 6 ? 'A few more questions and this will say which way you lean.'
+    : lean > 1.15 ? `You lean <b>high</b>: your typical guess is ${lean.toFixed(1)}× the answer. Try shaving your first number down.`
+      : lean < 0.87 ? `You lean <b>low</b>: your typical guess is ${lean.toFixed(2)}× the answer. Try nudging your first number up.`
+        : 'You are <b>balanced</b>: about as often too high as too low.';
+  return `<div class="tierbars">${tiers.map((c, t) => `<div><i class="tier t${t}"></i><span>${names[t]}</span><u><s style="width:${c / most * 100}%"></s></u><b>${c}</b></div>`).join('')}</div><p>${says}</p>`;
 }
 
 // ---------- menu ----------
@@ -276,8 +369,8 @@ function openMenu(tab = 'archive') {
         return `<button data-n="${n}" class="${n === today ? 'today' : ''}"><b>No. ${n}</b><small>${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · ${tot == null ? (s.answers.length ? 'in progress' : 'unplayed') : tot + ' pts'}</small></button>`;
       }).join('')}</div>`
     : tab === 'how'
-      ? `<p>Each day brings three questions with enormous answers. Nobody knows them exactly — use napkin math: break the question into pieces you can guess, multiply them out, and lock it in.</p><p>You score on how close your <b>ratio</b> is: 1.00× is perfect, 2× (or 0.5×) is off by double. Type numbers like <b>3,500,000</b>, <b>3.5 million</b>, <b>2k</b> or <b>4e6</b>, and use the calculator button.</p><p class="legend"><i class="tier t0"></i> within 10% · <i class="tier t1"></i> within 1.5× · <i class="tier t2"></i> within 3× · <i class="tier t3"></i> within 10× · <i class="tier t4"></i> further.</p>`
-      : `<p>Days played: <b>${st.days}</b><br>Spot-ons: <b>${st.spot}</b><br>Average miss: <b>${st.n ? (10 ** (st.sumLog / st.n)).toFixed(2) + '×' : '—'}</b></p>`;
+      ? `<p>Each day brings three questions with enormous answers. Nobody knows them exactly — use napkin math: break the question into pieces you can guess, multiply them out, and lock it in.</p><p>You score on how close your <b>ratio</b> is: 1.00× is perfect, 2× (or 0.5×) is off by double. Tap <b>Napkin</b> to write your steps down and it does the sums; afterwards you can compare it with ours. Type numbers like <b>3,500,000</b>, <b>3.5 million</b>, <b>2k</b> or <b>4e6</b>. There is a plain calculator too.</p><p class="legend"><i class="tier t0"></i> within 10% · <i class="tier t1"></i> within 1.5× · <i class="tier t2"></i> within 3× · <i class="tier t3"></i> within 10× · <i class="tier t4"></i> further.</p>`
+      : `<p>Days played: <b>${st.days}</b><br>Spot-ons: <b>${st.spot}</b><br>Average miss: <b>${st.n ? (10 ** (st.sumLog / st.n)).toFixed(2) + '×' : '—'}</b></p>${habits()}`;
   m.innerHTML = `<div class="box"><div class="tabs">${[['archive', 'Archive'], ['how', 'How to play'], ['stats', 'Stats']].map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}<button data-close style="margin-left:auto" aria-label="Close">×</button></div>${body}</div>`;
   m.hidden = false;
   m.onclick = e => {
@@ -289,12 +382,21 @@ function openMenu(tab = 'archive') {
 document.getElementById('menuBtn').onclick = () => openMenu('archive');
 
 function openDay(n) {
-  day = n; state = load(n);
+  day = n; state = load(n); tool = ''; review = false;
   qi = state.done ? 3 : state.answers.length;
   render();
   scrollTo(0, 0);
 }
 function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => { el.hidden = true; }, 1600); }
+
+// left open overnight: move on to the new day, unless a round is under way
+document.addEventListener('visibilitychange', () => {
+  const now = BP.dayNumber(EPOCH);
+  if (document.hidden || now === today) return;
+  const idle = day === today && (state.done || !state.answers.length) && !document.getElementById('guess')?.value;
+  today = now;
+  if (idle) openDay(today);
+});
 
 const params = new URLSearchParams(location.search);
 openDay(Number(params.get('day')) || today);

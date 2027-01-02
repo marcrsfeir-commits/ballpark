@@ -507,3 +507,17 @@ One verified improvement per run (scheduled task `ballpark-daily`). Sundays = a 
 ### Ideas
 - SANDLOT: a score for scenes ("flattened with 3 shots"); house walls hold the dam's water back, so the far village stays dry on wide screens; trees drink flood water and turn into beanstalks.
 - SANDLOT: after changing scenes.js, rerun sl-thumb.mjs (makes the pictures) and sl-sheet.mjs.
+
+## 2027-01-02 (Sat) - NAPKIN: a real napkin to work on, and the worked answer next to yours
+- **Napkin button** under the guess: write your steps as lines (number, what it is, times / divide / plus / minus) and the total fills in the guess. Kept if you reload halfway. The plain calculator is still there.
+- **After each answer** a paper napkin writes out one way to get there, step by step, next to yours if you wrote one. Before, the explanation was hidden behind a "Napkin math" line. New file `games/napkin/working.js`: steps for 121 of the 212 questions; the rest are counted or measured facts and show their note only.
+- **Each new day has at least two questions you can work out** (before, a day could be three pure facts such as "how many bones"). Days already picked stay as they are.
+- **Results:** tap a question to see it again; last seven days as bars and days in a row (archive days count too). **Stats:** how close your guesses land, and whether you lean high or low.
+- Fixes: a page left open overnight moves to the new day; the round menu buttons no longer float over the text on phones; the spot-on dot keeps its green ring; the made-up crowd is now called simulated next to the number.
+- New key `ballpark.napkin.draft`; saved rounds gain `w` (your lines). No old keys changed.
+- Verified (puppeteer, SW bypassed, %TEMP%/bp-pptr/nk-paper.mjs <desk|phone|small|land>): about 30 checks each at 1280x860, 375x812, 320x568, 812x375 (phones at 6x CPU throttle): all pass, 0 console errors, no horizontal scroll; the BALLPARK pill covers no control (an arrow over the chart's axis text at 320 px). All 121 sums land within 10% of the answer. All 212 questions at 320, 375 and 1280 px (nk-all.mjs), the 12-24 reveal test, offline, hub note at both widths. Not checked: a real phone or its handwriting font, sound by ear; the facts behind the steps come from the existing notes and were not looked up again.
+- Version: 47e3908.
+
+### Ideas
+- NAPKIN: 91 questions are pure facts; swap the dullest for ones you can work out.
+- NAPKIN: mark the step where your napkin and ours differ most.
